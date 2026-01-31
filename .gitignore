@@ -3,3 +3,8 @@ data
 
 # general
 .DS_Store
+
+# Keep data folder in protien-search-backend
+!protien-search-backend/data/
+
+protien-search-backend/.env
