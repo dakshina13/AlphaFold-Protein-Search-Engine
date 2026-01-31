@@ -1,11 +1,16 @@
-import React from "react";
-import "./SearchBar.css";
-import { useNavigate } from "react-router-dom";
-import SearchButton from "./SearchButton";
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import SearchButton from './SearchButton';
+import './SearchBar.css';
 
 const SearchBar: React.FC = () => {
-  const [query, setQuery] = React.useState("");
+  const [searchParams] = useSearchParams();
+  const [query, setQuery] = useState(searchParams.get('q') || '');
   const navigate = useNavigate();
+
+  useEffect(() => {
+    setQuery(searchParams.get('q') || '');
+  }, [searchParams]);
 
   const handleSearch = () => {
     if (query.trim()) {
@@ -19,7 +24,8 @@ const SearchBar: React.FC = () => {
         type="text"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search..."
+        onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+        placeholder="Search proteins..."
         className="search-input"
       />
       <SearchButton onClick={handleSearch} />
