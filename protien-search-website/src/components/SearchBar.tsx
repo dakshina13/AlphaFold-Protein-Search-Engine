@@ -1,13 +1,16 @@
-import React from 'react';
-import './SearchBar.css';
-import SearchButton from './SearchButton';
+import React from "react";
+import "./SearchBar.css";
+import { useNavigate } from "react-router-dom";
+import SearchButton from "./SearchButton";
 
 const SearchBar: React.FC = () => {
-  const [query, setQuery] = React.useState('');
+  const [query, setQuery] = React.useState("");
+  const navigate = useNavigate();
 
   const handleSearch = () => {
-    // Implement search functionality here
-    console.log('Searching for:', query);
+    if (query.trim()) {
+      navigate(`/search?q=${encodeURIComponent(query)}`);
+    }
   };
 
   return (

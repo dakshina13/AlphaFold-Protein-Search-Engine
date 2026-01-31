@@ -1,11 +1,18 @@
 import './App.css';
-import SearchBar from './components/SearchBar';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import Home from './pages/Home';
+import SearchResults from './pages/SearchResults';
 
 function App() {
   return (
-    <div className="App">
-      <SearchBar />
-    </div>
+    <BrowserRouter>
+      <div className="App">
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/search" element={<SearchResults />} />
+        </Routes>
+      </div>
+    </BrowserRouter>
   );
 }
 
