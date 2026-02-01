@@ -236,6 +236,12 @@ if __name__ == "__main__":
             print("  ERROR:", e)
 
 
+def get_posting(term):
+    """input: term i.e. 'ABCD' or ESCHERICHIA COLI or STRAIN K12
+    output: posting list = {docID1: [pos1, pos2, ...]} etc.."""
+    # TODO implement function to get posting list for term
+    pass
+
 # utilizting merge algorthm for searching for searching for documents that contain term1 and term2, for efficient searching
 # returns sorted list of document IDs that contain both terms
 def merge_and(posting_1, posting_2):
@@ -286,7 +292,11 @@ def merge_diff(posting_1, posting_2):
 
 
 def proximity_search(posting_1, posting_2, k, ordered=False):
-    # call to and function to get documents that contain both term1 and term2 to speed up processing
+    """ input: posting_1 = {docID1: [pos1, pos2, ...]} etc..  
+    output: result = {docID: [pos1, pos2, ...]} where docID contains all matched positions within k distance
+    ordered: if True, word2 must appear within k positions after word1
+    unordered: if False, word2 can appear within k positions before or after word1(absolute position difference)
+    """
 
     # faster than using the AND function because we dont need the full position lists for all documents
     # contains docIDs that contain both terms
@@ -325,73 +335,59 @@ def proximity_search(posting_1, posting_2, k, ordered=False):
         if found:
             hits[d] = A + B  # concatenate position lists for both terms
 
-    return sorted([int(x) for x in hits], key=int)
+    return hits
 
-def parser(query):
+def evaluate(node, all_doc_ids):
+    """ Recursively evaluates the AST node and returns the posting list (dict) for that node."""
 
-    tokens = tokenize(query)
-    print("Tokens:", tokens)
-    tree = Parser(tokens).parse()
-    
-    # split by space, but keep quoted phrases together
-    # Match in this order:
-    # match string with double quote or string with #number(parentheses) or non-space string
-    pattern = r'"[^"]+"|#\d+\([^)]*\)|\S+'
-    tokens = re.findall(pattern, query)
-    tokens = [t.strip('"') for t in tokens]
+    # first we check if it is a leaf node (term/proximity)
+    # if so we get its posting list directly
+    if isinstance(node, Term):
+        value = node.value
 
-    postings = []
-        
-    operator = None
-    not_direction = None
-
-    for i, token in enumerate(tokens):
-        if token.startswith("#"):
-            # proximity search
-            match = re.match(r"#(\d+)\(([^,]+),\s*([^)]+)\)", token)
-            if match:
-                # matching for #k(term1, term2) where k is the proximity distance, and term1 and term2 are the two search terms
-                k = int(match.group(1))
-                term1 = match.group(2)
-                term2 = match.group(3)
-
-                word_posting = proximity_search(term1, term2, k, inverted_index, ordered=False, stem=stem)
-                postings.append(word_posting)
-
-
-        elif " " in token:
-            # phrase search
-            terms = token.split()
-            if len(terms) == 2:
-                word_posting = phrase_search(terms[0], terms[1], inverted_index,  stem=stem)
-                postings.append(word_posting)
-
-        elif token.lower() in ("and", "or"):
-            # boolean search
-            operator = token.lower()
+    # proximity token: #k(term1 term2)
+        if value.startswith('#'):
+            match = re.match(r'#(\d+)\((\S+)\s+(\S+)\)', value)
+            if not match:
+                raise SyntaxError(f"Malformed proximity token: {value}")
+            k = int(match.group(1))
+            term1 = match.group(2)
+            term2 = match.group(3)
+            # look up each term's postings, hand both dicts to proximity_search
+            postings_1 = get_posting(term1)
+            postings_2 = get_posting(term2)
             
-        elif token.lower() == "not":
-            # boolean search with NOT operator
-            not_direction = "left" if i == 0 else "right"
-        else:
-            # single term
-            word_posting = lookup_term(token, inverted_index, stem=stem)
-            postings.append(word_posting)
+            # could make ordered a different option that can be changed by user(later)
+            return proximity_search(postings_1, postings_2, k, ordered=False)
+
+        # bare protein sequence — return its postings dict directly
+        return get_posting(value)
     
-    if len(postings) == 1:
-        # case 1: single term/phrase/proximity
-        return postings[0]
-    
-    elif len(postings) == 2 and operator:
-        # case 2: two terms/phrases/proximities with one operator (and/or/not)
-        if operator == "and" and not_direction == "left":
-            return merge_diff(postings[1], postings[0])
-        elif operator == "and" and not_direction == "right":
-            return merge_diff(postings[0], postings[1])
-        elif operator == "and":
-            return merge_and(postings[0], postings[1])
-        elif operator == "or":
-            return merge_or(postings[0], postings[1])
+    # NOT node
+    elif isinstance(node, UnaryNot):
+        # if a NOT node is encountered, first we evaluate the operand inside the NOT to get its posting list
+        # then we compute the set difference between all_doc_ids and the operand's posting list to get the documents that do NOT contain the term
+        evaluated_operand = evaluate(node.operand, all_doc_ids)
+
+        # we leave the positions list empty as we only care about document IDs here(cant really use positions for NOT)
+        return {str(doc): [] for doc in all_doc_ids if str(doc) not in evaluated_operand}
+
+    # if it is a binary operator node (AND/OR)
+    elif isinstance(node, BinOp):
+        postings_1 = evaluate(node.left, all_doc_ids)
+        postings_2 = evaluate(node.right, all_doc_ids)
+
+        if node.op == 'and':
+            return merge_and(postings_1, postings_2)
+        elif node.op == 'or':
+            return merge_or(postings_1, postings_2)
         else:
-            raise ValueError("Unsupported operator or query format.")
-    return 
+            raise ValueError(f"Unsupported AST node type: {type(node)}")
+        
+    raise TypeError(f"Unrecognised AST node type: {type(node)}")
+
+
+def parser(query, all_docs_ids):
+    tokens = tokenize(query)
+    tree = Parser(tokens).parse()
+    return evaluate(tree, all_docs_ids)
