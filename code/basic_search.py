@@ -1,5 +1,5 @@
 import tarfile,os,sys,gzip,time,pickle,re
-
+from search import find_subseq
 # from ttdscw3.code.search import *
 
 def load_index():
@@ -198,49 +198,23 @@ class Parser:
         self.advance()
         return Term(token)
 
-
-
-# ─────────────────────────────────────────────
-# QUICK SMOKE TESTS
-# ─────────────────────────────────────────────
-if __name__ == "__main__":
-    tests = [
-        # basic cases
-        "ABCD",
-        "ABCD and CD",
-        "ABCD or CD",
-        "not ABCD",
-
-        # your target query (no outer parens)
-        "ABCD and CD and not RAD or #10(CDE AJE)",
-
-        # with explicit grouping
-        "(ABCD and CD) and not RAD or #10(CDE AJE)",
-
-        # nested groups
-        "(ABCD and (CD or RAD)) and not #5(X Y)",
-
-        # chained NOTs
-        "not not ABCD",
-
-        # multiple proximity
-        "#3(A B) and #7(C D) or not RAD",
-    ]
-
-    for q in tests:
-        print(f"\n── Query: {q}")
-        try:
-            tree = parse_query(q)
-            print("  AST :", tree)
-        except SyntaxError as e:
-            print("  ERROR:", e)
-
-
-def get_posting(term):
+# ---───────────────────────────────────────────── replace this later ──────────────────────────────────────────────
+# for testing purposes only: dummy implementation of get_posting
+def get_posting(phrase):
     """input: term i.e. 'ABCD' or ESCHERICHIA COLI or STRAIN K12
     output: posting list = {docID1: [pos1, pos2, ...]} etc.."""
     # TODO implement function to get posting list for term
-    pass
+    four = phrase[:4]
+    pos_map = fourgram_map.get(four, {})
+    posting = {}
+    for pos in sorted(pos_map):
+        pos_set = find_subseq(pos, phrase)
+        if len(pos_set) > 0:
+            posting[pos] = pos_set
+    return posting
+# def get_posting(term):
+    
+#     pass
 
 # utilizting merge algorthm for searching for searching for documents that contain term1 and term2, for efficient searching
 # returns sorted list of document IDs that contain both terms
@@ -339,6 +313,7 @@ def proximity_search(posting_1, posting_2, k, ordered=False):
 
 def evaluate(node, all_doc_ids):
     """ Recursively evaluates the AST node and returns the posting list (dict) for that node."""
+    print(f"Evaluating node: {node!r}")
 
     # first we check if it is a leaf node (term/proximity)
     # if so we get its posting list directly
@@ -391,3 +366,12 @@ def parser(query, all_docs_ids):
     tokens = tokenize(query)
     tree = Parser(tokens).parse()
     return evaluate(tree, all_docs_ids)
+
+(proteins_array, proteins_map, unigram_map, bigram_map, trigram_map, fourgram_map) = load_index()
+all_doc_ids = set(range(len(proteins_array)))
+elapsed_time = -time.perf_counter()
+result_postings = parser('ILEILE', all_doc_ids)
+elapsed_time += time.perf_counter()
+print(f"Query executed in {elapsed_time:.6f} seconds")
+for doc_id, positions in result_postings.items():
+    print(f"Doc ID: {proteins_array[doc_id][0]}, Positions: {positions}")
