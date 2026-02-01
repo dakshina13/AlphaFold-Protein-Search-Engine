@@ -294,6 +294,7 @@ def proximity_search(posting_1, posting_2, k, ordered=False):
 
     hits = {}
     for d in common_docs:
+        # get position lists for both terms in this document
         A = posting_1.get(d, [])
         B = posting_2.get(d, [])
         
@@ -322,7 +323,7 @@ def proximity_search(posting_1, posting_2, k, ordered=False):
                 else:
                     j += 1
         if found:
-            hits.append(d)
+            hits[d] = A + B  # concatenate position lists for both terms
 
     return sorted([int(x) for x in hits], key=int)
 
