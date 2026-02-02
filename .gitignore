@@ -1,5 +1,8 @@
 # tar file location
 data
 
+# index location
+indexes/**
+
 # general
 .DS_Store
