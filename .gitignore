@@ -6,3 +6,8 @@ indexes/**
 
 # general
 .DS_Store
+**/__pycache__
+**.pyc
+
+# auxiliary
+aas.txt
