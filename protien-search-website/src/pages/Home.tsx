@@ -5,6 +5,7 @@ import './Home.css';
 const Home: React.FC = () => {
   return (
     <div className="home">
+      <h1>Protein Search</h1>
       <SearchBar />
     </div>
   );

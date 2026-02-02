@@ -5,6 +5,11 @@ export interface SearchQuery {
 export interface SearchResult {
   id: number;
   title: string;
-  description: string;
-  url: string;
+  description?: string;
+  
+}
+
+export interface SearchResponse {
+  results: SearchResult[];
+  total?: number;
 }

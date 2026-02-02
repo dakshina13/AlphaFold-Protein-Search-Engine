@@ -1,3 +1,19 @@
+## Environment Setup
+
+1. Copy `.env.example` to `.env`
+2. Update `VITE_API_BASE_URL` with your API endpoint
+
+```bash
+cp .env.example .env
+```
+
+## Development
+
+```bash
+yarn install
+yarn dev
+```
+
 # React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.

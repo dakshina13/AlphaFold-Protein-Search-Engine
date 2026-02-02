@@ -23,7 +23,7 @@ A high-performance search API built with FastAPI, using in-memory mock data for 
 ## Project Structure
 
 ```
-search-api/
+ttds-cw3/
 ├── app/
 │   ├── __init__.py
 │   ├── main.py              # Application entry point
@@ -69,7 +69,7 @@ cd search-api-project
 conda env create -f environment.yml
 
 # Activate the environment
-conda activate search-api
+conda activate ttds-cw3
 ```
 
 ### 3. Configure Environment (Optional)
@@ -99,7 +99,7 @@ conda list
 
 ```bash
 # Make sure the conda environment is activated
-conda activate search-api
+conda activate ttds-cw3
 
 # Start the development server
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
@@ -251,7 +251,7 @@ curl "http://localhost:8000/health"
 
 ```bash
 # Make sure you're in the project root and environment is activated
-conda activate search-api
+conda activate ttds-cw3
 pytest tests/
 ```
 
@@ -366,7 +366,7 @@ uvicorn app.main:app --reload --port 8001
 
 ```bash
 # Remove and recreate environment
-conda env remove -n search-api
+conda env remove -n ttds-cw3
 conda env create -f environment.yml
 ```
 
@@ -375,7 +375,7 @@ conda env create -f environment.yml
 Make sure you're running from the project root directory and the conda environment is activated:
 
 ```bash
-conda activate search-api
+conda activate ttds-cw3
 python -c "import fastapi; print(fastapi.__version__)"
 ```
 
@@ -403,7 +403,7 @@ conda deactivate
 ### Removing Environment
 
 ```bash
-conda env remove -n search-api
+conda env remove -n ttds-cw3
 ```
 
 ## Deployment
@@ -422,11 +422,11 @@ RUN conda env create -f environment.yml
 
 COPY . .
 
-SHELL ["conda", "run", "-n", "search-api", "/bin/bash", "-c"]
+SHELL ["conda", "run", "-n", "ttds-cw3", "/bin/bash", "-c"]
 
 EXPOSE 8000
 
-CMD ["conda", "run", "-n", "search-api", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["conda", "run", "-n", "ttds-cw3", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
 ### Production Checklist
