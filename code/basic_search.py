@@ -1,5 +1,6 @@
 import tarfile,os,sys,gzip,time,pickle,re
 from search import find_subseq
+import re
 # from ttdscw3.code.search import *
 
 def load_index():
@@ -11,24 +12,17 @@ def load_index():
     return (proteins_array, proteins_map, unigram_map, bigram_map, trigram_map, fourgram_map)
 
 
-# ------------------------------ BOOLEAN SEARCH ------------------------------
 
-# Assume there is a function that can that looks up a sequence of characters of any length and 
-# returns the set of protein IDs that contain that sequence at the specified position
-import re
-
-
-# ─────────────────────────────────────────────
-# STEP 1 — TOKENIZER
-# ─────────────────────────────────────────────
-# Splits raw query string into a flat list of tokens.
-# Handles:
-#   • Parenthesised groups          → '(' and ')' as separate tokens
-#   • Proximity syntax              → '#10(CDE AJE)' kept as one token
-#   • Boolean operators             → 'and', 'or', 'not' (case-insensitive)
-#   • Bare terms                    → 'ABCD', 'CD', 'RAD', …
-# ─────────────────────────────────────────────
 def tokenize(query: str) -> list[str]:
+    """"Tokenizes input string into list of tokens:
+    Tokens can be: 
+    - operator -> AND, OR, NOT
+    - parenthesis for ordering
+    - proximity #num(term1 term1)
+    - terms (protein sequences, keywords, etc)
+    
+    Input: query string
+    Output: list of tokens"""
     tokens = []
     i = 0
     while i < len(query):
@@ -68,11 +62,7 @@ def tokenize(query: str) -> list[str]:
     return tokens
 
 
-# ─────────────────────────────────────────────
-# STEP 2 — AST NODE TYPES
-# ─────────────────────────────────────────────
-# We build a small tree so that the evaluation order is unambiguous.
-# ─────────────────────────────────────────────
+
 class Term:
     """Leaf node — a bare protein sequence or proximity expression."""
     def __init__(self, value: str):
@@ -102,9 +92,7 @@ class BinOp:
         return f"{self.op.upper()}({self.left!r}, {self.right!r})"
 
 
-# ─────────────────────────────────────────────
-# STEP 3 — RECURSIVE-DESCENT PARSER  (operator precedence)
-# ─────────────────────────────────────────────
+
 # Precedence (lowest → highest):
 #   OR
 #   AND
@@ -117,7 +105,6 @@ class BinOp:
 #   and_expr  → not_expr ( 'and' not_expr )*
 #   not_expr  → 'not' not_expr | atom
 #   atom      → '(' expr ')' | TERM | PROXIMITY
-# ─────────────────────────────────────────────
 class Parser:
     def __init__(self, tokens: list[str]):
         self.tokens = tokens
@@ -148,7 +135,9 @@ class Parser:
 
     def expr(self):
         """OR level (lowest precedence binary op)."""
+        # check there exists a higher precedence expression on the left first OR -> AND -> NOT
         left = self.and_expr()
+        # check for existence(not out of bounds) and if it is an 'or' operator
         while self.peek() and self.peek().lower() == 'or':
             self.advance()                      # consume 'or'
             right = self.and_expr()
@@ -212,9 +201,7 @@ def get_posting(phrase):
         if len(pos_set) > 0:
             posting[pos] = pos_set
     return posting
-# def get_posting(term):
-    
-#     pass
+
 
 # utilizting merge algorthm for searching for searching for documents that contain term1 and term2, for efficient searching
 # returns sorted list of document IDs that contain both terms
@@ -257,6 +244,7 @@ def merge_or(posting_1, posting_2):
     return result
 
 # find documents that contain term1 but not term2 using set difference
+# unused in final implementation but kept for reference
 def merge_diff(posting_1, posting_2):
     """ input: posting_1 = {docID1: [pos1, pos2, ...]} etc..  
     output: result = {docID: [pos1, pos2, ...]} where docID contains posting_1 but NOT posting_2
@@ -313,7 +301,7 @@ def proximity_search(posting_1, posting_2, k, ordered=False):
 
 def evaluate(node, all_doc_ids):
     """ Recursively evaluates the AST node and returns the posting list (dict) for that node."""
-    print(f"Evaluating node: {node!r}")
+    # print(f"Evaluating node: {node!r}")
 
     # first we check if it is a leaf node (term/proximity)
     # if so we get its posting list directly
