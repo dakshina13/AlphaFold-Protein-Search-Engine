@@ -65,12 +65,13 @@ def find_seq(phrase):
             print_protein_set(pos, pos_set)
     print(')')
 
-elapsed_time = -time.perf_counter()
-find_seq('EIPE')
-elapsed_time += time.perf_counter()
-print(f'indexed search time {elapsed_time * 1000000:.0f} us')
+if __name__ == '__main__':
+    elapsed_time = -time.perf_counter()
+    find_seq('EIPE')
+    elapsed_time += time.perf_counter()
+    print(f'indexed search time {elapsed_time * 1000000:.0f} us')
 
-elapsed_time = -time.perf_counter()
-find_seq('MIPIKRSSRRWKKKGRMRWKWYKKRLRRLKRERKRARS')
-elapsed_time += time.perf_counter()
-print(f'indexed search time {elapsed_time * 1000000:.0f} us')
+    elapsed_time = -time.perf_counter()
+    find_seq('MIPIKRSSRRWKKKGRMRWKWYKKRLRRLKRERKRARS')
+    elapsed_time += time.perf_counter()
+    print(f'indexed search time {elapsed_time * 1000000:.0f} us')
