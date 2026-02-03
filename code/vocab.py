@@ -1,5 +1,10 @@
-# Usage: python3 code/vocab.py xxx.tar yyy.index
-import tarfile,os,sys,gzip,time,pickle, json
+import tarfile
+import os
+import sys
+import gzip
+import pickle
+import json
+from datetime import datetime, timedelta
 
 aminoacids: list =  ["ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL"]
 abbrev: list =      ["A",   "R",   "N",   "D",   "C",   "Q",   "E",   "G",   "H",   "I",   "L",   "K",   "M",   "F",   "P",   "S",   "T",   "W",   "Y",   "V"]
@@ -14,16 +19,20 @@ def create_index(data_dir: str) -> tuple:
     length_index: dict = {}
     aa_term_frequency: dict = {aa: 0 for aa in abbrev}
     
+    index_creation_start = datetime.now()
     for input_filename in os.listdir(data_dir):
-        print(input_filename)
         if input_filename[-4:] != ".tar":
             continue
 
+        print("Reading file: " + input_filename)
         tar = tarfile.open(os.path.join(data_dir, input_filename))
+        num_proteins_in_species = 0
+        time_start = datetime.now()
         for member in tar.getmembers():
             if not member.name.endswith('.cif.gz'):
                 continue
 
+            num_proteins_in_species += 1
             f_compressed = tar.extractfile(member).read()
             f_plaintext = gzip.decompress(f_compressed).decode()
             sections = f_plaintext.split("#")
@@ -134,7 +143,13 @@ def create_index(data_dir: str) -> tuple:
 
             protein_id += 1
 
+        time_end = datetime.now()
+        print(f"Processed all {num_proteins_in_species} proteins in species {input_filename[:-4]} in {time_end - time_start}.")
+
     tar.close()
+    index_creation_end = datetime.now()
+    index_time_elapsed: timedelta = index_creation_end - index_creation_start
+    print(f"Processed all {protein_id} proteins in {index_time_elapsed}. Average time per protein: {index_time_elapsed.microseconds / float(protein_id)} us.")
     return (aa_index, name_index, length_index, aa_term_frequency)
 
 
@@ -161,4 +176,4 @@ if __name__ == '__main__':
 
     except:
         index = create_index("data")
-        save_index(index, "indexes/__index.index")
+        save_index(index, "indexes/__index.index", USE_JSON=True)
