@@ -1,0 +1,222 @@
+[
+  {
+    "id": "1",
+    "title": "Introduction to Python Programming",
+    "description": "Learn the basics of Python programming language including variables, data types, control structures, and functions. Perfect for beginners starting their coding journey.",
+    "url": "https://example.com/python-intro",
+    "category": "programming",
+    "tags": ["python", "programming", "beginners", "tutorial"],
+    "author": "Alice Johnson",
+    "published_date": "2024-01-15",
+    "views": 1250
+  },
+  {
+    "id": "2",
+    "title": "Advanced Machine Learning Techniques",
+    "description": "Explore advanced machine learning algorithms including neural networks, deep learning, and reinforcement learning. Covers TensorFlow and PyTorch implementations.",
+    "url": "https://example.com/ml-advanced",
+    "category": "machine-learning",
+    "tags": ["machine learning", "AI", "deep learning", "neural networks"],
+    "author": "Bob Smith",
+    "published_date": "2024-02-20",
+    "views": 3420
+  },
+  {
+    "id": "3",
+    "title": "Building RESTful APIs with FastAPI",
+    "description": "A comprehensive guide to building modern, high-performance REST APIs using FastAPI. Includes authentication, database integration, and deployment strategies.",
+    "url": "https://example.com/fastapi-guide",
+    "category": "web-development",
+    "tags": ["FastAPI", "Python", "API", "REST", "web development"],
+    "author": "Charlie Brown",
+    "published_date": "2024-03-10",
+    "views": 2180
+  },
+  {
+    "id": "4",
+    "title": "Data Science with Pandas and NumPy",
+    "description": "Master data analysis and manipulation using Pandas and NumPy. Learn data cleaning, transformation, aggregation, and visualization techniques.",
+    "url": "https://example.com/data-science-pandas",
+    "category": "data-science",
+    "tags": ["pandas", "numpy", "data science", "python", "analytics"],
+    "author": "Diana Lee",
+    "published_date": "2024-01-28",
+    "views": 2890
+  },
+  {
+    "id": "5",
+    "title": "Docker for Developers",
+    "description": "Learn how to containerize your applications with Docker. Covers Docker basics, Dockerfile creation, Docker Compose, and container orchestration.",
+    "url": "https://example.com/docker-guide",
+    "category": "devops",
+    "tags": ["docker", "containers", "devops", "deployment"],
+    "author": "Eve Martinez",
+    "published_date": "2024-02-05",
+    "views": 1920
+  },
+  {
+    "id": "6",
+    "title": "JavaScript ES6+ Features Explained",
+    "description": "Deep dive into modern JavaScript features including arrow functions, promises, async/await, destructuring, and modules. Essential for modern web development.",
+    "url": "https://example.com/javascript-es6",
+    "category": "programming",
+    "tags": ["javascript", "ES6", "web development", "frontend"],
+    "author": "Frank Wilson",
+    "published_date": "2024-03-01",
+    "views": 2650
+  },
+  {
+    "id": "7",
+    "title": "Git Version Control Essentials",
+    "description": "Master Git for version control. Learn branching, merging, rebasing, and collaborative workflows. Includes GitHub and GitLab best practices.",
+    "url": "https://example.com/git-essentials",
+    "category": "tools",
+    "tags": ["git", "version control", "github", "collaboration"],
+    "author": "Grace Taylor",
+    "published_date": "2024-01-12",
+    "views": 1580
+  },
+  {
+    "id": "8",
+    "title": "React Hooks Complete Guide",
+    "description": "Comprehensive guide to React Hooks including useState, useEffect, useContext, and custom hooks. Build modern React applications with functional components.",
+    "url": "https://example.com/react-hooks",
+    "category": "web-development",
+    "tags": ["react", "hooks", "javascript", "frontend", "web development"],
+    "author": "Henry Davis",
+    "published_date": "2024-02-18",
+    "views": 3150
+  },
+  {
+    "id": "9",
+    "title": "SQL Database Design Best Practices",
+    "description": "Learn database design principles, normalization, indexing strategies, and query optimization. Covers PostgreSQL, MySQL, and general SQL concepts.",
+    "url": "https://example.com/sql-design",
+    "category": "database",
+    "tags": ["SQL", "database", "PostgreSQL", "MySQL", "design"],
+    "author": "Ivy Chen",
+    "published_date": "2024-01-22",
+    "views": 2340
+  },
+  {
+    "id": "10",
+    "title": "Cloud Computing with AWS",
+    "description": "Introduction to Amazon Web Services. Covers EC2, S3, Lambda, RDS, and other core services. Learn to deploy scalable cloud applications.",
+    "url": "https://example.com/aws-intro",
+    "category": "cloud",
+    "tags": ["AWS", "cloud computing", "EC2", "S3", "serverless"],
+    "author": "Jack Robinson",
+    "published_date": "2024-03-05",
+    "views": 2780
+  },
+  {
+    "id": "11",
+    "title": "Cybersecurity Fundamentals",
+    "description": "Essential cybersecurity concepts including encryption, authentication, network security, and common vulnerabilities. Protect your applications and data.",
+    "url": "https://example.com/cybersecurity-basics",
+    "category": "security",
+    "tags": ["security", "cybersecurity", "encryption", "authentication"],
+    "author": "Karen White",
+    "published_date": "2024-02-12",
+    "views": 1890
+  },
+  {
+    "id": "12",
+    "title": "Agile Project Management",
+    "description": "Learn Agile methodologies including Scrum and Kanban. Improve team collaboration, sprint planning, and iterative development processes.",
+    "url": "https://example.com/agile-pm",
+    "category": "project-management",
+    "tags": ["agile", "scrum", "kanban", "project management"],
+    "author": "Leo Anderson",
+    "published_date": "2024-01-30",
+    "views": 1670
+  },
+  {
+    "id": "13",
+    "title": "Natural Language Processing with Python",
+    "description": "Build NLP applications using NLTK, spaCy, and transformers. Covers tokenization, sentiment analysis, named entity recognition, and language models.",
+    "url": "https://example.com/nlp-python",
+    "category": "machine-learning",
+    "tags": ["NLP", "Python", "machine learning", "text processing"],
+    "author": "Mia Thompson",
+    "published_date": "2024-02-25",
+    "views": 2450
+  },
+  {
+    "id": "14",
+    "title": "Kubernetes Orchestration Guide",
+    "description": "Deploy and manage containerized applications with Kubernetes. Learn pods, services, deployments, and scaling strategies.",
+    "url": "https://example.com/kubernetes-guide",
+    "category": "devops",
+    "tags": ["kubernetes", "containers", "orchestration", "devops"],
+    "author": "Noah Garcia",
+    "published_date": "2024-03-08",
+    "views": 2120
+  },
+  {
+    "id": "15",
+    "title": "UI/UX Design Principles",
+    "description": "Master user interface and user experience design. Learn color theory, typography, layout, accessibility, and user-centered design practices.",
+    "url": "https://example.com/ui-ux-design",
+    "category": "design",
+    "tags": ["UI", "UX", "design", "user experience", "interface"],
+    "author": "Olivia Martinez",
+    "published_date": "2024-01-18",
+    "views": 2890
+  },
+  {
+    "id": "16",
+    "title": "GraphQL API Development",
+    "description": "Build efficient APIs with GraphQL. Learn schemas, queries, mutations, subscriptions, and integration with various backends.",
+    "url": "https://example.com/graphql-dev",
+    "category": "web-development",
+    "tags": ["GraphQL", "API", "web development", "backend"],
+    "author": "Paul Kim",
+    "published_date": "2024-02-22",
+    "views": 1750
+  },
+  {
+    "id": "17",
+    "title": "Blockchain Technology Explained",
+    "description": "Understand blockchain fundamentals, cryptocurrency, smart contracts, and decentralized applications. Includes Ethereum and Solidity basics.",
+    "url": "https://example.com/blockchain-intro",
+    "category": "blockchain",
+    "tags": ["blockchain", "cryptocurrency", "ethereum", "smart contracts"],
+    "author": "Quinn Baker",
+    "published_date": "2024-03-12",
+    "views": 3280
+  },
+  {
+    "id": "18",
+    "title": "MongoDB Database Administration",
+    "description": "Complete guide to MongoDB including document design, indexing, aggregation pipeline, replication, and sharding for scalability.",
+    "url": "https://example.com/mongodb-admin",
+    "category": "database",
+    "tags": ["MongoDB", "NoSQL", "database", "administration"],
+    "author": "Rachel Scott",
+    "published_date": "2024-01-25",
+    "views": 1980
+  },
+  {
+    "id": "19",
+    "title": "Test-Driven Development in Practice",
+    "description": "Learn TDD methodology with practical examples. Write better tests, improve code quality, and reduce bugs through test-first development.",
+    "url": "https://example.com/tdd-practice",
+    "category": "testing",
+    "tags": ["TDD", "testing", "software development", "quality"],
+    "author": "Sam Turner",
+    "published_date": "2024-02-08",
+    "views": 1520
+  },
+  {
+    "id": "20",
+    "title": "Mobile App Development with Flutter",
+    "description": "Build beautiful cross-platform mobile apps with Flutter and Dart. Learn widgets, state management, navigation, and platform integration.",
+    "url": "https://example.com/flutter-dev",
+    "category": "mobile-development",
+    "tags": ["Flutter", "Dart", "mobile development", "cross-platform"],
+    "author": "Tina Wang",
+    "published_date": "2024-03-15",
+    "views": 2950
+  }
+]

@@ -11,3 +11,8 @@ indexes/**
 
 # auxiliary
 aas.txt
+
+# Keep data folder in protien-search-backend
+!protien-search-backend/data/
+
+protien-search-backend/.env
