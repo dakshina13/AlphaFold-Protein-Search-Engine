@@ -12,7 +12,7 @@ indexes/**
 # auxiliary
 aas.txt
 
-# Keep data folder in protien-search-backend
-!protien-search-backend/data/
+# Keep data folder in protein-search-backend
+!protein-search-backend/data/
 
-protien-search-backend/.env
+protein-search-backend/.env
