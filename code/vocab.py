@@ -7,7 +7,7 @@ import json
 from datetime import datetime, timedelta
 
 aminoacids: list =  ["ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL"]
-abbrev: list =      ["A",   "R",   "N",   "D",   "C",   "Q",   "E",   "G",   "H",   "I",   "L",   "K",   "M",   "F",   "P",   "S",   "T",   "W",   "Y",   "V"]
+abbrev: list =      ["A",   "R",   "N",   "D",   "C",   "Q",   "E",   "G",   "H",   "I",   "L",   "K",   "M",   "F",   "P",   "S",   "T",   "W",   "Y",   "V"  ]
 
 aa_map: dict = {aminoacids[i]: {"id": i, "abbrev": abbrev[i]} for i in range(len(aminoacids))}
 
@@ -38,6 +38,7 @@ def create_index(data_dir: str) -> tuple:
             sections = f_plaintext.split("#")
 
             entry_id = sections[1].strip().split()[1]
+            metadata |= {protein_id: entry_id}
             try:
                 pdbx_description = sections[9].strip().splitlines()[3].split('\"')[1]
             except IndexError:
