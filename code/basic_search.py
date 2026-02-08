@@ -1,6 +1,5 @@
 import tarfile,os,sys,gzip,time,pickle,re
 from search import find_subseq
-import re
 # from ttdscw3.code.search import *
 
 def load_index():
@@ -187,12 +186,177 @@ class Parser:
         self.advance()
         return Term(token)
 
+def wildcard_to_regex(pattern: str) -> tuple[str, bool, bool]:
+    """
+    Wildcard grammar:
+      ^  beginning of string
+      $  end of string
+      .  any character
+      *  any string
+    """
+    pattern = pattern.strip()
+    has_start = pattern.startswith('^')
+    has_end = pattern.endswith('$')
+
+    # ^ only allowed at beginning, $ only allowed at end
+    if '^' in pattern[1:]:
+        raise SyntaxError("'^' is only allowed at the beginning of a wildcard term")
+    if '$' in pattern[:-1]:
+        raise SyntaxError("'$' is only allowed at the end of a wildcard term")
+
+    # Escape regex metacharacters EXCEPT special ones: ^ $ . *
+    esc = re.escape(pattern)
+    esc = esc.replace(r'\^', '^').replace(r'\$', '$').replace(r'\.', '.').replace(r'\*', '*')
+
+    # Translate '*' (any string) into regex '.*'
+    esc = esc.replace('*', '.*')
+
+    return esc, has_start, has_end
+
+
 # ---───────────────────────────────────────────── replace this later ──────────────────────────────────────────────
+def doc_sequence(doc_id: int) -> str:
+    """
+    Returns the protein sequence string for a given doc_id.
+    """
+    entry = proteins_array[doc_id]
+
+    if isinstance(entry, (tuple, list)) and len(entry) >= 2:
+        return entry[1]
+    return entry
+
+def extract_literals(pattern: str) -> list[str]:
+    """
+    From wildcard pattern, extract literals (A-Z)
+    Example: '^MK*TYPS$' -> ['MK', 'TYPS']
+    """
+    # Strip anchors so they don't appear in literals
+    p = pattern.strip()
+    if p.startswith('^'):
+        p = p[1:]
+    if p.endswith('$'):
+        p = p[:-1]
+    return re.findall(r'[A-Z]+', p)
+
+
+def candidate_docs_for_literal(lit: str) -> set[int]:
+    """
+    Return doc_ids that contain literal lit somewhere.
+    Uses fourgram_map primarily. For lit >= 4 this is strong pruning.
+    """
+    if len(lit) >= 4:
+        four = lit[:4]
+        pos_map = fourgram_map.get(four, {})
+
+        candidates = set()
+
+        for pos, docset in pos_map.items():
+            # Verify that the whole literal matches at that position using index recursion
+            if find_subseq(pos, lit):
+                candidates |= docset
+
+        return candidates
+
+    # Weak pruning fallback for 1-3 char literals
+    if len(lit) == 3:
+        pos_map = trigram_map.get(lit, {})
+    elif len(lit) == 2:
+        pos_map = bigram_map.get(lit, {})
+    elif len(lit) == 1:
+        pos_map = unigram_map.get(lit, {})
+    else:
+        return set(range(len(proteins_array)))
+
+    candidates = set()
+    for _, docset in pos_map.items():
+        candidates |= docset
+    return candidates
+
+
+
+def candidate_docs_for_pattern(pattern: str) -> set[int]:
+    """
+    Fast candidate pruning:
+      - extract all literal chunks
+      - use all chunks length>=4 if available
+      - intersect candidate sets
+      - start intersection from the smallest set to minimize work
+    """
+    lits = extract_literals(pattern)
+
+    if not lits:
+        return set(range(len(proteins_array)))
+
+    # Prefer strong literals (>=4). else fall back to the single longest literal.
+    strong = [x for x in lits if len(x) >= 4]
+    if strong:
+        chosen = strong
+    else:
+        chosen = [max(lits, key=len)]  # best we can do
+
+    # Build candidate sets for each chosen literal
+    cand_sets = []
+    for lit in chosen:
+        c = candidate_docs_for_literal(lit)
+        cand_sets.append(c)
+        if not c:   # early exit: no docs contain this chunk => no matches at all
+            return set()
+
+    # Intersect starting from the smallest set
+    cand_sets.sort(key=len)
+    candidates = cand_sets[0].copy()
+    for s in cand_sets[1:]:
+        candidates &= s
+        if not candidates:
+            return set()
+
+    return candidates
+
+
+
+def get_posting_wildcard(pattern: str):
+    regex, has_start, has_end = wildcard_to_regex(pattern)
+    compiled = re.compile(regex)
+
+    posting = {}
+
+    matches_empty = compiled.match("") is not None
+
+    # use intersection-pruned candidates
+    candidates = candidate_docs_for_pattern(pattern)
+
+    for doc_id in candidates:
+        seq = doc_sequence(doc_id)
+
+        if has_start or has_end:
+            m = compiled.search(seq)
+            if m:
+                posting[str(doc_id)] = [m.start()]
+        else:
+            if matches_empty:
+                posting[str(doc_id)] = [0]
+                continue
+            overlap = re.compile(f"(?=({regex}))")
+            hits = [m.start() for m in overlap.finditer(seq)]
+            if hits:
+                posting[str(doc_id)] = hits
+
+    return posting
+
+
+
+def is_wildcard_term(term: str) -> bool:
+    return any(ch in term for ch in ['^', '$', '.', '*'])
+
 # for testing purposes only: dummy implementation of get_posting
 def get_posting(phrase):
-    """input: term i.e. 'ABCD' or ESCHERICHIA COLI or STRAIN K12
-    output: posting list = {docID1: [pos1, pos2, ...]} etc.."""
-    # TODO implement function to get posting list for term
+    """
+    input: term like 'ABCD' or '^MK.*TY$' etc
+    output: posting list {docID: [pos...]}
+    """
+    if is_wildcard_term(phrase):
+        return get_posting_wildcard(phrase)
+    
     four = phrase[:4]
     pos_map = fourgram_map.get(four, {})
     posting = {}
@@ -301,7 +465,7 @@ def proximity_search(posting_1, posting_2, k, ordered=False):
 
 def evaluate(node, all_doc_ids):
     """ Recursively evaluates the AST node and returns the posting list (dict) for that node."""
-    # print(f"Evaluating node: {node!r}")
+    print(f"Evaluating node: {node!r}")
 
     # first we check if it is a leaf node (term/proximity)
     # if so we get its posting list directly
@@ -358,8 +522,14 @@ def parser(query, all_docs_ids):
 (proteins_array, proteins_map, unigram_map, bigram_map, trigram_map, fourgram_map) = load_index()
 all_doc_ids = set(range(len(proteins_array)))
 elapsed_time = -time.perf_counter()
-result_postings = parser('ILEILE', all_doc_ids)
+result_postings = parser('ILEILE AND NOT ABCD OR NOT XYZ AND #10(XY GH) ', all_doc_ids)
+result_postings = parser('^MK*TYPS$ AND NOT ABCD', all_doc_ids)
+result_postings = parser('MK.NPY OR FG*LAG', all_doc_ids)
+
+result_postings = parser('MKNPY AND FGFLAG AND TYPS', all_doc_ids)
+print(result_postings)
+
 elapsed_time += time.perf_counter()
 print(f"Query executed in {elapsed_time:.6f} seconds")
-for doc_id, positions in result_postings.items():
-    print(f"Doc ID: {proteins_array[doc_id][0]}, Positions: {positions}")
+# for doc_id, positions in result_postings.items():
+    # print(f"Doc ID: {proteins_array[doc_id][0]}, Positions: {positions}")
