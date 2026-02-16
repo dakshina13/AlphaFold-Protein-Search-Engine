@@ -51,7 +51,7 @@ impl<const N: usize> NgramSearcher<N> {
         Ok(Self { data_mmap, offset_mmap, entry_size })
     }
 
-    pub fn search_anywhere(&self, target_key: [u8; N]) -> Result<HashMap<u64, Vec<u16>>> {
+    pub fn search_anywhere(&self, target_term: [u8; N]) -> Result<HashMap<u64, Vec<u16>>> {
         let mut results: HashMap<u64, Vec<u16>> = HashMap::new();
         let num_entries = self.offset_mmap.len() / self.entry_size;
         let mut low = 0;
@@ -60,9 +60,9 @@ impl<const N: usize> NgramSearcher<N> {
         while low < high {
             let mid = low + (high - low) / 2;
             let start = mid * self.entry_size;
-            let mut key = [0u8; N];
-            key.copy_from_slice(&self.offset_mmap[start..start + N]);
-            match key.cmp(&target_key) {
+            let mut term = [0u8; N];
+            term.copy_from_slice(&self.offset_mmap[start..start + N]);
+            match term.cmp(&target_term) {
                 Ordering::Equal => { first_match = Some(mid); high = mid; }
                 Ordering::Less => low = mid + 1,
                 Ordering::Greater => high = mid,
@@ -71,9 +71,9 @@ impl<const N: usize> NgramSearcher<N> {
         let start_idx = match first_match { Some(idx) => idx, None => return Ok(results) };
         for idx in start_idx..num_entries {
             let start = idx * self.entry_size;
-            let mut key = [0u8; N];
-            key.copy_from_slice(&self.offset_mmap[start..start + N]);
-            if key != target_key { break; }
+            let mut term = [0u8; N];
+            term.copy_from_slice(&self.offset_mmap[start..start + N]);
+            if term != target_term { break; }
             let pos = u16::from_le_bytes(self.offset_mmap[start + N..start + N + 2].try_into().unwrap());
             let off_start = start + N + 2;
             let offset = u64::from_le_bytes(self.offset_mmap[off_start..off_start + 8].try_into().unwrap());
@@ -91,17 +91,17 @@ impl<const N: usize> NgramSearcher<N> {
         Ok(results)
     }
 
-    pub fn search(&self, target_key: [u8; N], target_pos: u16) -> Result<Vec<u64>> {
+    pub fn search(&self, target_term: [u8; N], target_pos: u16) -> Result<Vec<u64>> {
         let num_entries = self.offset_mmap.len() / self.entry_size;
         let mut low = 0;
         let mut high = num_entries;
         while low < high {
             let mid = low + (high - low) / 2;
             let start = mid * self.entry_size;
-            let mut key = [0u8; N];
-            key.copy_from_slice(&self.offset_mmap[start..start + N]);
+            let mut term = [0u8; N];
+            term.copy_from_slice(&self.offset_mmap[start..start + N]);
             let pos = u16::from_le_bytes(self.offset_mmap[start + N..start + N + 2].try_into().unwrap());
-            match (key.cmp(&target_key), pos.cmp(&target_pos)) {
+            match (term.cmp(&target_term), pos.cmp(&target_pos)) {
                 (Ordering::Equal, Ordering::Equal) => {
                     let off_start = start + N + 2;
                     let offset = u64::from_le_bytes(self.offset_mmap[off_start..off_start + 8].try_into().unwrap());
@@ -266,9 +266,9 @@ impl WildcardSearcher {
 
             if valid_id && ends_with_anchor {
                 if let Some(ref l_mmap) = self.lengths {
-                    let seq_len = u16::from_le_bytes(l_mmap[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap());
+                    let text_len = u16::from_le_bytes(l_mmap[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap());
                     let suffix_len = (current_gap + segments.last().unwrap().len()) as u16;
-                    valid_id = prev_positions.iter().any(|&p| p + suffix_len == seq_len);
+                    valid_id = prev_positions.iter().any(|&p| p + suffix_len == text_len);
                 } else {
                     anyhow::bail!("End anchor '$' requires 'lengths.bin'. Please re-index.");
                 }
@@ -282,14 +282,14 @@ impl WildcardSearcher {
 
 #[derive(Eq, PartialEq)]
 struct MergeEntry {
-    key: Vec<u8>,
+    term: Vec<u8>,
     pos: u16,
     chunk_idx: usize,
 }
 
 impl Ord for MergeEntry {
     fn cmp(&self, other: &Self) -> Ordering {
-        match other.key.cmp(&self.key) { Ordering::Equal => other.pos.cmp(&self.pos), ord => ord }
+        match other.term.cmp(&self.term) { Ordering::Equal => other.pos.cmp(&self.pos), ord => ord }
     }
 }
 
@@ -311,13 +311,13 @@ async fn write_ngram_chunk<const N: usize>(
     let mut offset_buffer = Vec::with_capacity(10 * 1024 * 1024);
     let mut entries: Vec<_> = ngram_map.into_iter().collect();
     entries.sort_unstable_by(|(k1, p1), (k2, p2)| k1.cmp(k2).then(p1.cmp(p2)));
-    for ((key, pos), mut prot_nums) in entries {
-        prot_nums.sort_unstable();
+    for ((term, pos), mut doc_ids) in entries {
+        doc_ids.sort_unstable();
         let mut last_val: u64 = 0;
         let start_data_len = data_buffer.len();
-        for &val in &prot_nums { data_buffer.write_u64_varint(val - last_val)?; last_val = val; }
+        for &val in &doc_ids { data_buffer.write_u64_varint(val - last_val)?; last_val = val; }
         let len = (data_buffer.len() - start_data_len) as u64;
-        offset_buffer.extend_from_slice(&key);
+        offset_buffer.extend_from_slice(&term);
         offset_buffer.extend_from_slice(&pos.to_le_bytes());
         offset_buffer.extend_from_slice(&current_offset.to_le_bytes());
         offset_buffer.extend_from_slice(&len.to_le_bytes());
@@ -328,12 +328,12 @@ async fn write_ngram_chunk<const N: usize>(
     Ok(())
 }
 
-async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, key_size: usize) -> Result<()> {
+async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, term_size: usize) -> Result<()> {
     log_info!("Merging {} chunks for {}...", num_chunks, ngram_name);
     let chunk_dir = Path::new(root_path).join("chunks");
     let mut offset_mmaps = Vec::new();
     let mut data_mmaps = Vec::new();
-    let entry_size = key_size + 2 + 8 + 8;
+    let entry_size = term_size + 2 + 8 + 8;
     for i in 0..num_chunks {
         let op = chunk_dir.join(format!("{}_{}.offsets", ngram_name, i));
         let dp = chunk_dir.join(format!("{}_{}.data", ngram_name, i));
@@ -348,9 +348,9 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, key_
     let mut chunk_ptrs = vec![0usize; num_chunks];
     for i in 0..num_chunks {
         if !offset_mmaps[i].is_empty() {
-            let key = offset_mmaps[i][0..key_size].to_vec();
-            let pos = u16::from_le_bytes(offset_mmaps[i][key_size..key_size+2].try_into().unwrap());
-            heap.push(MergeEntry { key, pos, chunk_idx: i });
+            let term = offset_mmaps[i][0..term_size].to_vec();
+            let pos = u16::from_le_bytes(offset_mmaps[i][term_size..term_size+2].try_into().unwrap());
+            heap.push(MergeEntry { term, pos, chunk_idx: i });
         }
     }
     let mut current_offset: u64 = 0;
@@ -360,13 +360,13 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, key_
         let mut combined_postings = Vec::new();
         let mut current_entries = vec![top];
         while let Some(next) = heap.peek() {
-            if next.key == current_entries[0].key && next.pos == current_entries[0].pos {
+            if next.term == current_entries[0].term && next.pos == current_entries[0].pos {
                 current_entries.push(heap.pop().unwrap());
             } else { break; }
         }
         for entry in &current_entries {
             let start = chunk_ptrs[entry.chunk_idx] * entry_size;
-            let off_start = start + key_size + 2;
+            let off_start = start + term_size + 2;
             let offset = u64::from_le_bytes(offset_mmaps[entry.chunk_idx][off_start..off_start+8].try_into().unwrap());
             let length = u64::from_le_bytes(offset_mmaps[entry.chunk_idx][off_start+8..off_start+16].try_into().unwrap());
             let encoded = &data_mmaps[entry.chunk_idx][offset as usize..(offset + length) as usize];
@@ -381,9 +381,9 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, key_
             chunk_ptrs[entry.chunk_idx] += 1;
             if chunk_ptrs[entry.chunk_idx] * entry_size < offset_mmaps[entry.chunk_idx].len() {
                 let s = chunk_ptrs[entry.chunk_idx] * entry_size;
-                let next_key = offset_mmaps[entry.chunk_idx][s..s+key_size].to_vec();
-                let next_pos = u16::from_le_bytes(offset_mmaps[entry.chunk_idx][s+key_size..s+key_size+2].try_into().unwrap());
-                heap.push(MergeEntry { key: next_key, pos: next_pos, chunk_idx: entry.chunk_idx });
+                let next_term = offset_mmaps[entry.chunk_idx][s..s+term_size].to_vec();
+                let next_pos = u16::from_le_bytes(offset_mmaps[entry.chunk_idx][s+term_size..s+term_size+2].try_into().unwrap());
+                heap.push(MergeEntry { term: next_term, pos: next_pos, chunk_idx: entry.chunk_idx });
             }
         }
         combined_postings.sort_unstable(); combined_postings.dedup();
@@ -391,7 +391,7 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, key_
         let start_len = data_buffer.len();
         for val in combined_postings { data_buffer.write_u64_varint(val - last_val)?; last_val = val; }
         let len = (data_buffer.len() - start_len) as u64;
-        offset_buffer.extend_from_slice(&current_entries[0].key);
+        offset_buffer.extend_from_slice(&current_entries[0].term);
         offset_buffer.extend_from_slice(&current_entries[0].pos.to_le_bytes());
         offset_buffer.extend_from_slice(&current_offset.to_le_bytes());
         offset_buffer.extend_from_slice(&len.to_le_bytes());
@@ -427,8 +427,8 @@ async fn save_lengths(files: &[String], root: &str) -> Result<()> {
         let mut rdr = CsvReader::from_reader(GzDecoder::new(reader));
         for result in rdr.records() {
             let record = result?;
-            let seq = record.get(record.len()-1).unwrap();
-            buffer.extend_from_slice(&(seq.len() as u16).to_le_bytes());
+            let text = record.get(record.len()-1).unwrap();
+            buffer.extend_from_slice(&(text.len() as u16).to_le_bytes());
             if buffer.len() > 8 * 1024 * 1024 { file.write_all(&buffer).await?; buffer.clear(); }
         }
     }
@@ -438,7 +438,7 @@ async fn save_lengths(files: &[String], root: &str) -> Result<()> {
 
 async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[String], root: &str) -> Result<()> {
     log_info!("--- Processing {} level ---", ngram_name);
-    let mut chunk_idx = 0; let mut global_prot_offset = 0;
+    let mut chunk_idx = 0; let mut global_doc_id = 0;
     for f_path in files {
         log_info!("Indexing {}...", f_path);
         let mut map: HashMap<([u8; N], u16), Vec<u64>> = HashMap::new();
@@ -447,18 +447,18 @@ async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[St
         let mut local_count = 0;
         for result in rdr.records() {
             let record = result?;
-            let seq = record.get(record.len()-1).unwrap().as_bytes();
-            let prot_num = global_prot_offset + local_count;
-            for pos in 0..seq.len() {
-                if pos + N <= seq.len() {
-                    let mut key = [0u8; N]; key.copy_from_slice(&seq[pos..pos+N]);
-                    map.entry((key, pos as u16)).or_default().push(prot_num);
+            let text = record.get(record.len()-1).unwrap().as_bytes();
+            let doc_id = global_doc_id + local_count;
+            for pos in 0..text.len() {
+                if pos + N <= text.len() {
+                    let mut term = [0u8; N]; term.copy_from_slice(&text[pos..pos+N]);
+                    map.entry((term, pos as u16)).or_default().push(doc_id);
                 }
             }
             local_count += 1;
         }
         write_ngram_chunk(ngram_name, chunk_idx, map, root).await?;
-        global_prot_offset += local_count; chunk_idx += 1;
+        global_doc_id += local_count; chunk_idx += 1;
     }
     merge_chunks(ngram_name, chunk_idx, root, N).await?;
     Ok(())
@@ -488,7 +488,7 @@ async fn main() -> Result<()> {
     let mut metadata_dir = "C:\\Users\\pkolt\\Downloads".to_string();
 
     let mut stdin = BufReader::new(tokio::io::stdin()).lines();
-    println!("Protein Sequence Indexer CLI");
+    println!("Protein Sequence CLI");
     println!("Current Index Root: {}", root);
     println!("Current Metadata Dir: {}", metadata_dir);
     println!("Commands:");
