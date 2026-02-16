@@ -1,0 +1,5 @@
+The lengths.bin file contains 2 bytes per protein for the length of the sequence.
+
+The xgrams.offsets file contains a map from (key, position) to (offset, length) in the xgrams.data file. Each entry of this map contains N + 2 + 8 + 8 bytes where N=1 for unigrams, ..., N=4 for fourgrams. The first 2 bytes after the key specify the position, the next 8 bytes specify the offset and the last 8 bytes specify the length.
+
+The xgrams.data file contains vectors of protein_ids.  The number of vectors is equal to the number of entries in the xgrams.offsets file (which is equal to the number of (key, position) pairs). Each vector holds variable length delta encoded protein_ids in ascending order.  
