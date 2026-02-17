@@ -4,7 +4,7 @@ The index directory contains the following files:
 
     The Ngram.offsets and Ngram.data files together form an inverted index from (term, position) to a vector of document_ids. A term is an ngram of amino acids. A position is a number in [0, max length(amino acid sequence)-1]. The document_ids identify the proteins starting with 0. There are four sets of files depending on the length of the term: unigram, bigram, trigram, and fourgram.
 
-    The Ngram.offsets file contains a map from (term, position) to (offset, length) in the Ngram.data file. The entries are lexicographically ordered by (term, position) in ascending order.  Each entry contains N + 2 + 8 + 8 bytes where N=1 for unigram, ..., N=4 for fourgram. The first 2 bytes after the term specify the position, the next 8 bytes specify the offset, and the last 8 bytes specify the length.
+    The Ngram.offsets file contains a map from (term, position) to (offset, length) in the Ngram.data file. The entries are lexicographically ordered by (term, position) in ascending order.  Each entry contains N + 2 + 8 + 8 bytes where N=1 for unigram, ..., N=4 for fourgram. The first 2 bytes after the term specify the position, the next 8 bytes specify the offset, and the last 8 bytes specify the length. Since the size of an entry is fixed and the entries are sorted, a binary search finds a given (term, position).
 
     The Ngram.data file contains vectors of document_ids. The number of vectors is equal to the number of entries in the Ngram.offsets file. Each vector starts at offset and contains length bytes that hold variable-length delta-encoded document_ids in ascending order.
 
