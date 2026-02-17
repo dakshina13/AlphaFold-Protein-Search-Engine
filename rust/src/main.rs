@@ -487,6 +487,27 @@ async fn main() -> Result<()> {
     let mut root = "C:\\Users\\pkolt\\ed\\ttds\\projects\\ttdscw3\\rust".to_string();
     let mut metadata_dir = "C:\\Users\\pkolt\\Downloads".to_string();
 
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 {
+        let query = &args[1];
+        match WildcardSearcher::new(&root) {
+            Ok(ws) => {
+                let start = std::time::Instant::now();
+                match ws.search(query) {
+                    Ok(matches) => {
+                        println!("Found {} matches in {:?}", matches.len(), start.elapsed());
+                        if !matches.is_empty() {
+                            println!("First 10 IDs: {:?}", &matches[..matches.len().min(10)]);
+                        }
+                    }
+                    Err(e) => println!("Search error: {}", e),
+                }
+            }
+            Err(e) => println!("Indexer error (check index root): {}", e),
+        }
+        return Ok(());
+    }
+
     let mut stdin = BufReader::new(tokio::io::stdin()).lines();
     println!("Protein Sequence CLI");
     println!("Current Index Root: {}", root);
