@@ -80,12 +80,12 @@ impl<const N: usize> NgramSearcher<N> {
             let length = u64::from_le_bytes(self.offset_mmap[off_start + 8..off_start + 16].try_into().unwrap());
             let encoded_data = &self.data_mmap[offset as usize..(offset + length) as usize];
             let mut cursor = Cursor::new(encoded_data);
-            let mut last_val = 0;
+            let mut last_doc_id = 0;
             while (cursor.position() as usize) < encoded_data.len() {
                 let delta = cursor.read_u64_varint()?;
-                let val = last_val + delta;
-                results.entry(val).or_default().push(pos);
-                last_val = val;
+                let doc_id = last_doc_id + delta;
+                results.entry(doc_id).or_default().push(pos);
+                last_doc_id = doc_id;
             }
         }
         Ok(results)
@@ -109,12 +109,12 @@ impl<const N: usize> NgramSearcher<N> {
                     let encoded_data = &self.data_mmap[offset as usize..(offset + length) as usize];
                     let mut cursor = Cursor::new(encoded_data);
                     let mut decoded = Vec::new();
-                    let mut last_val = 0;
+                    let mut last_doc_id = 0;
                     while (cursor.position() as usize) < encoded_data.len() {
                         let delta = cursor.read_u64_varint()?;
-                        let val = last_val + delta;
-                        decoded.push(val);
-                        last_val = val;
+                        let doc_id = last_doc_id + delta;
+                        decoded.push(doc_id);
+                        last_doc_id = doc_id;
                     }
                     return Ok(decoded);
                 }
@@ -313,9 +313,9 @@ async fn write_ngram_chunk<const N: usize>(
     entries.sort_unstable_by(|(k1, p1), (k2, p2)| k1.cmp(k2).then(p1.cmp(p2)));
     for ((term, pos), mut doc_ids) in entries {
         doc_ids.sort_unstable();
-        let mut last_val: u64 = 0;
+        let mut last_doc_id: u64 = 0;
         let start_data_len = data_buffer.len();
-        for &val in &doc_ids { data_buffer.write_u64_varint(val - last_val)?; last_val = val; }
+        for &doc_id in &doc_ids { data_buffer.write_u64_varint(doc_id - last_doc_id)?; last_doc_id = doc_id; }
         let len = (data_buffer.len() - start_data_len) as u64;
         offset_buffer.extend_from_slice(&term);
         offset_buffer.extend_from_slice(&pos.to_le_bytes());
@@ -371,12 +371,12 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, term
             let length = u64::from_le_bytes(offset_mmaps[entry.chunk_idx][off_start+8..off_start+16].try_into().unwrap());
             let encoded = &data_mmaps[entry.chunk_idx][offset as usize..(offset + length) as usize];
             let mut cursor = Cursor::new(encoded);
-            let mut last_val = 0;
+            let mut last_doc_id = 0;
             while (cursor.position() as usize) < encoded.len() {
                 let delta = cursor.read_u64_varint()?;
-                let val = last_val + delta;
-                combined_postings.push(val);
-                last_val = val;
+                let doc_id = last_doc_id + delta;
+                combined_postings.push(doc_id);
+                last_doc_id = doc_id;
             }
             chunk_ptrs[entry.chunk_idx] += 1;
             if chunk_ptrs[entry.chunk_idx] * entry_size < offset_mmaps[entry.chunk_idx].len() {
@@ -387,9 +387,9 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, term
             }
         }
         combined_postings.sort_unstable(); combined_postings.dedup();
-        let mut last_val = 0;
+        let mut last_doc_id = 0;
         let start_len = data_buffer.len();
-        for val in combined_postings { data_buffer.write_u64_varint(val - last_val)?; last_val = val; }
+        for doc_id in combined_postings { data_buffer.write_u64_varint(doc_id - last_doc_id)?; last_doc_id = doc_id; }
         let len = (data_buffer.len() - start_len) as u64;
         offset_buffer.extend_from_slice(&current_entries[0].term);
         offset_buffer.extend_from_slice(&current_entries[0].pos.to_le_bytes());
