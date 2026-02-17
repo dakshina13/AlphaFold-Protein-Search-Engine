@@ -484,7 +484,7 @@ fn list_gcs_objects(bucket: &str) -> Result<Vec<String>> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let mut root = "C:\\Users\\pkolt\\ed\\ttds\\projects\\ttdscw3\\rust".to_string();
+    let mut root = "C:\\Users\\pkolt\\ed\\ttds\\projects\\ttdscw3\\rust\\index".to_string();
     let mut metadata_dir = "C:\\Users\\pkolt\\Downloads".to_string();
 
     let args: Vec<String> = std::env::args().collect();
@@ -497,7 +497,7 @@ async fn main() -> Result<()> {
                     Ok(matches) => {
                         println!("Found {} matches in {:?}", matches.len(), start.elapsed());
                         if !matches.is_empty() {
-                            println!("First 10 IDs: {:?}", &matches[..matches.len().min(10)]);
+                            println!("First IDs: {:?}", &matches[..matches.len().min(10)]);
                         }
                     }
                     Err(e) => println!("Search error: {}", e),
@@ -540,6 +540,7 @@ async fn main() -> Result<()> {
             }
             log_info!("Found {} files locally. Starting indexing...", files.len());
             create_index_multi(&files, &root).await?;
+            log_info!("Completed indexing.");
         } else if input.starts_with("index_gcs ") {
             let parts: Vec<&str> = input.split_whitespace().collect();
             if parts.len() < 2 {
@@ -556,6 +557,7 @@ async fn main() -> Result<()> {
                     }
                     log_info!("Found {} files in GCS bucket '{}'. Starting indexing...", files.len(), bucket);
                     create_index_multi(&files, &root).await?;
+                    log_info!("Completed indexing.");
                 }
                 Err(e) => println!("GCS error: {}", e),
             }
@@ -568,7 +570,7 @@ async fn main() -> Result<()> {
                         Ok(matches) => {
                             println!("Found {} matches in {:?}", matches.len(), start.elapsed());
                             if !matches.is_empty() {
-                                println!("First 10 IDs: {:?}", &matches[..matches.len().min(10)]);
+                                println!("First IDs: {:?}", &matches[..matches.len().min(10)]);
                             }
                         }
                         Err(e) => println!("Search error: {}", e),
