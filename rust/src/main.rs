@@ -717,24 +717,36 @@ async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[St
     let chunk_dir = Path::new(root).join("chunks");
     let mut chunk_idx = 0;
     let mut global_doc_id = 0;
+    let chunk_size = 25; // Use 25 to match the current fourgram run
 
-    for file_chunk in files.chunks(20) {
+    for file_chunk in files.chunks(chunk_size) {
         let data_path = chunk_dir.join(format!("{}_{}.data", ngram_name, chunk_idx));
         let offset_path = chunk_dir.join(format!("{}_{}.offsets", ngram_name, chunk_idx));
         let starts_path = chunk_dir.join(format!("{}_{}.starts", ngram_name, chunk_idx));
 
-        if data_path.exists() && offset_path.exists() && starts_path.exists() {
-            log_info!("Chunk {} already exists, counting records to sync doc_id...", chunk_idx);
+        let exists = data_path.exists() && offset_path.exists() && starts_path.exists();
+        let valid = exists &&
+                    fs::metadata(&data_path).await?.len() > 0 &&
+                    fs::metadata(&offset_path).await?.len() > 0 &&
+                    fs::metadata(&starts_path).await?.len() > 0;
+
+        if valid {
+            log_info!("Chunk {} exists and is valid. Syncing doc_id...", chunk_idx);
+            let start_id = global_doc_id;
             for f_path in file_chunk {
                 let reader = get_reader(f_path)?;
                 let mut rdr = CsvReader::from_reader(GzDecoder::new(reader));
                 global_doc_id += rdr.records().count() as u64;
             }
+            log_info!("Chunk {} covers doc_ids {} to {}.", chunk_idx, start_id, global_doc_id - 1);
             chunk_idx += 1;
             continue;
+        } else if exists {
+            log_info!("Chunk {} exists but is invalid (empty files). Re-indexing...", chunk_idx);
         }
 
         let mut map: HashMap<([u8; N], u16), Vec<u64>> = HashMap::new();
+        let start_id = global_doc_id;
         for f_path in file_chunk {
             log_info!("Indexing {}...", f_path);
             let reader = get_reader(f_path)?;
@@ -755,12 +767,14 @@ async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[St
             }
             global_doc_id += local_count;
         }
+        log_info!("Writing chunk {} (doc_ids {} to {})...", chunk_idx, start_id, global_doc_id - 1);
         write_ngram_chunk(ngram_name, chunk_idx, map, root).await?;
         chunk_idx += 1;
     }
     merge_chunks(ngram_name, chunk_idx, root, N).await?;
     Ok(())
 }
+
 async fn create_index_multi(files: &[String], root: &str) -> Result<()> {
     save_lengths(files, root).await?;
     process_ngram_level_multi::<1>("unigram", files, root).await?;
