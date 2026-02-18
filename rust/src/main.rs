@@ -438,27 +438,32 @@ async fn save_lengths(files: &[String], root: &str) -> Result<()> {
 
 async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[String], root: &str) -> Result<()> {
     log_info!("--- Processing {} level ---", ngram_name);
-    let mut chunk_idx = 0; let mut global_doc_id = 0;
-    for f_path in files {
-        log_info!("Indexing {}...", f_path);
+    let mut chunk_idx = 0;
+    let mut global_doc_id = 0;
+    for file_chunk in files.chunks(10) {
         let mut map: HashMap<([u8; N], u16), Vec<u64>> = HashMap::new();
-        let reader = get_reader(f_path)?;
-        let mut rdr = CsvReader::from_reader(GzDecoder::new(reader));
-        let mut local_count = 0;
-        for result in rdr.records() {
-            let record = result?;
-            let text = record.get(record.len()-1).unwrap().as_bytes();
-            let doc_id = global_doc_id + local_count;
-            for pos in 0..text.len() {
-                if pos + N <= text.len() {
-                    let mut term = [0u8; N]; term.copy_from_slice(&text[pos..pos+N]);
-                    map.entry((term, pos as u16)).or_default().push(doc_id);
+        for f_path in file_chunk {
+            log_info!("Indexing {}...", f_path);
+            let reader = get_reader(f_path)?;
+            let mut rdr = CsvReader::from_reader(GzDecoder::new(reader));
+            let mut local_count = 0;
+            for result in rdr.records() {
+                let record = result?;
+                let text = record.get(record.len()-1).unwrap().as_bytes();
+                let doc_id = global_doc_id + local_count;
+                for pos in 0..text.len() {
+                    if pos + N <= text.len() {
+                        let mut term = [0u8; N];
+                        term.copy_from_slice(&text[pos..pos+N]);
+                        map.entry((term, pos as u16)).or_default().push(doc_id);
+                    }
                 }
+                local_count += 1;
             }
-            local_count += 1;
+            global_doc_id += local_count;
         }
         write_ngram_chunk(ngram_name, chunk_idx, map, root).await?;
-        global_doc_id += local_count; chunk_idx += 1;
+        chunk_idx += 1;
     }
     merge_chunks(ngram_name, chunk_idx, root, N).await?;
     Ok(())
