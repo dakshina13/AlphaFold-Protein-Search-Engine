@@ -36,6 +36,7 @@ struct GcsItem {
 pub struct NgramSearcher<const N: usize> {
     data_mmap: Mmap,
     offset_mmap: Mmap,
+    starts_mmap: Option<Mmap>,
     entry_size: usize,
 }
 
@@ -43,37 +44,90 @@ impl<const N: usize> NgramSearcher<N> {
     pub fn new(ngram_name: &str, root_path: &str) -> Result<Self> {
         let data_path = Path::new(root_path).join(format!("{}.data", ngram_name));
         let offset_path = Path::new(root_path).join(format!("{}.offsets", ngram_name));
+        let starts_path = Path::new(root_path).join(format!("{}.starts", ngram_name));
+
         let data_file = StdFile::open(&data_path).context(format!("Missing index file: {:?}", data_path))?;
         let offset_file = StdFile::open(&offset_path).context(format!("Missing index file: {:?}", offset_path))?;
+
         let data_mmap = unsafe { Mmap::map(&data_file)? };
         let offset_mmap = unsafe { Mmap::map(&offset_file)? };
+
+        let starts_mmap = if starts_path.exists() {
+            let file = StdFile::open(&starts_path)?;
+            Some(unsafe { Mmap::map(&file)? })
+        } else {
+            None
+        };
+
         let entry_size = N + 2 + 8 + 8;
-        Ok(Self { data_mmap, offset_mmap, entry_size })
+        Ok(Self { data_mmap, offset_mmap, starts_mmap, entry_size })
     }
 
     pub fn search_anywhere(&self, target_term: [u8; N]) -> Result<HashMap<u64, Vec<u16>>> {
         let mut results: HashMap<u64, Vec<u16>> = HashMap::new();
         let num_entries = self.offset_mmap.len() / self.entry_size;
-        let mut low = 0;
-        let mut high = num_entries;
-        let mut first_match = None;
-        while low < high {
-            let mid = low + (high - low) / 2;
-            let start = mid * self.entry_size;
-            let mut term = [0u8; N];
-            term.copy_from_slice(&self.offset_mmap[start..start + N]);
-            match term.cmp(&target_term) {
-                Ordering::Equal => { first_match = Some(mid); high = mid; }
-                Ordering::Less => low = mid + 1,
-                Ordering::Greater => high = mid,
+
+        let (start_idx, end_idx) = if let Some(ref starts) = self.starts_mmap {
+            let entry_size = N + 8;
+            let num_unique = starts.len() / entry_size;
+            let mut low = 0;
+            let mut high = num_unique;
+            let mut found_idx = None;
+
+            while low < high {
+                let mid = low + (high - low) / 2;
+                let start = mid * entry_size;
+                let term = &starts[start..start + N];
+                match term.cmp(&target_term) {
+                    Ordering::Equal => { found_idx = Some(mid); break; }
+                    Ordering::Less => low = mid + 1,
+                    Ordering::Greater => high = mid,
+                }
             }
-        }
-        let start_idx = match first_match { Some(idx) => idx, None => return Ok(results) };
-        for idx in start_idx..num_entries {
+
+            match found_idx {
+                Some(idx) => {
+                    let start_entry_off = idx * entry_size + N;
+                    let start_idx = u64::from_le_bytes(starts[start_entry_off..start_entry_off + 8].try_into().unwrap()) as usize;
+                    let end_idx = if idx + 1 < num_unique {
+                        let next_entry_off = (idx + 1) * entry_size + N;
+                        u64::from_le_bytes(starts[next_entry_off..next_entry_off + 8].try_into().unwrap()) as usize
+                    } else {
+                        num_entries
+                    };
+                    (start_idx, end_idx)
+                }
+                None => return Ok(results),
+            }
+        } else {
+            let mut low = 0;
+            let mut high = num_entries;
+            let mut first_match = None;
+            while low < high {
+                let mid = low + (high - low) / 2;
+                let start = mid * self.entry_size;
+                let mut term = [0u8; N];
+                term.copy_from_slice(&self.offset_mmap[start..start + N]);
+                match term.cmp(&target_term) {
+                    Ordering::Equal => { first_match = Some(mid); high = mid; }
+                    Ordering::Less => low = mid + 1,
+                    Ordering::Greater => high = mid,
+                }
+            }
+            let start_idx = match first_match { Some(idx) => idx, None => return Ok(results) };
+            let mut end_idx = num_entries;
+            for idx in start_idx..num_entries {
+                let start = idx * self.entry_size;
+                if &self.offset_mmap[start..start + N] != target_term {
+                    end_idx = idx;
+                    break;
+                }
+            }
+            (start_idx, end_idx)
+        };
+
+        for idx in start_idx..end_idx {
             let start = idx * self.entry_size;
-            let mut term = [0u8; N];
-            term.copy_from_slice(&self.offset_mmap[start..start + N]);
-            if term != target_term { break; }
             let pos = u16::from_le_bytes(self.offset_mmap[start + N..start + N + 2].try_into().unwrap());
             let off_start = start + N + 2;
             let offset = u64::from_le_bytes(self.offset_mmap[off_start..off_start + 8].try_into().unwrap());
@@ -91,10 +145,76 @@ impl<const N: usize> NgramSearcher<N> {
         Ok(results)
     }
 
+    pub fn get_term_count(&self, target_term: [u8; N]) -> usize {
+        if let Some(ref starts) = self.starts_mmap {
+            let entry_size = N + 8;
+            let num_unique = starts.len() / entry_size;
+            let mut low = 0;
+            let mut high = num_unique;
+
+            while low < high {
+                let mid = low + (high - low) / 2;
+                let start = mid * entry_size;
+                let term = &starts[start..start + N];
+                match term.cmp(&target_term) {
+                    Ordering::Equal => {
+                        let start_entry_off = mid * entry_size + N;
+                        let start_idx = u64::from_le_bytes(starts[start_entry_off..start_entry_off + 8].try_into().unwrap()) as usize;
+                        let end_idx = if mid + 1 < num_unique {
+                            let next_entry_off = (mid + 1) * entry_size + N;
+                            u64::from_le_bytes(starts[next_entry_off..next_entry_off + 8].try_into().unwrap()) as usize
+                        } else {
+                            self.offset_mmap.len() / self.entry_size
+                        };
+                        return end_idx - start_idx;
+                    }
+                    Ordering::Less => low = mid + 1,
+                    Ordering::Greater => high = mid,
+                }
+            }
+        }
+        0
+    }
+
     pub fn search(&self, target_term: [u8; N], target_pos: u16) -> Result<Vec<u64>> {
         let num_entries = self.offset_mmap.len() / self.entry_size;
-        let mut low = 0;
-        let mut high = num_entries;
+
+        let (mut low, mut high) = if let Some(ref starts) = self.starts_mmap {
+            let entry_size = N + 8;
+            let num_unique = starts.len() / entry_size;
+            let mut l = 0;
+            let mut h = num_unique;
+            let mut found_idx = None;
+
+            while l < h {
+                let mid = l + (h - l) / 2;
+                let start = mid * entry_size;
+                let term = &starts[start..start + N];
+                match term.cmp(&target_term) {
+                    Ordering::Equal => { found_idx = Some(mid); break; }
+                    Ordering::Less => l = mid + 1,
+                    Ordering::Greater => h = mid,
+                }
+            }
+
+            match found_idx {
+                Some(idx) => {
+                    let start_entry_off = idx * entry_size + N;
+                    let start_idx = u64::from_le_bytes(starts[start_entry_off..start_entry_off + 8].try_into().unwrap()) as usize;
+                    let end_idx = if idx + 1 < num_unique {
+                        let next_entry_off = (idx + 1) * entry_size + N;
+                        u64::from_le_bytes(starts[next_entry_off..next_entry_off + 8].try_into().unwrap()) as usize
+                    } else {
+                        num_entries
+                    };
+                    (start_idx, end_idx)
+                }
+                None => return Ok(Vec::new()),
+            }
+        } else {
+            (0, num_entries)
+        };
+
         while low < high {
             let mid = low + (high - low) / 2;
             let start = mid * self.entry_size;
@@ -217,47 +337,114 @@ impl WildcardSearcher {
 
         if segments.is_empty() { anyhow::bail!("Query must contain fixed segments"); }
 
-        let mut segment_maps = Vec::new();
-        for s in &segments {
-            let map = match s.len() {
-                1 => self.s1.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
-                2 => self.s2.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
-                3 => self.s3.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
-                _ => self.s4.search_anywhere(s.as_bytes()[0..4].try_into().unwrap())?,
+        // Frequency-based planning: find the segment with the fewest occurrences
+        let mut min_count = usize::MAX;
+        let mut pivot_idx = 0;
+        let mut counts = Vec::with_capacity(segments.len());
+
+        for (i, s) in segments.iter().enumerate() {
+            let count = match s.len() {
+                1 => self.s1.get_term_count((*s.as_bytes()).try_into().unwrap()),
+                2 => self.s2.get_term_count((*s.as_bytes()).try_into().unwrap()),
+                3 => self.s3.get_term_count((*s.as_bytes()).try_into().unwrap()),
+                _ => self.s4.get_term_count(s.as_bytes()[0..4].try_into().unwrap()),
             };
-            segment_maps.push(map);
+            counts.push(count);
+            if count < min_count {
+                min_count = count;
+                pivot_idx = i;
+            }
         }
 
+        if min_count == 0 { return Ok(Vec::new()); }
+
+        // Start with the pivot segment
+        let pivot_s = &segments[pivot_idx];
+        let pivot_map = match pivot_s.len() {
+            1 => self.s1.search_anywhere((*pivot_s.as_bytes()).try_into().unwrap())?,
+            2 => self.s2.search_anywhere((*pivot_s.as_bytes()).try_into().unwrap())?,
+            3 => self.s3.search_anywhere((*pivot_s.as_bytes()).try_into().unwrap())?,
+            _ => self.s4.search_anywhere(pivot_s.as_bytes()[0..4].try_into().unwrap())?,
+        };
+
         let mut final_ids = Vec::new();
-        let first_map = &segment_maps[0];
-
-        for (&id, pos_list) in first_map {
-            let mut prev_positions = pos_list.clone();
-            if starts_with_anchor {
-                let required_pos = min_gaps[0] as u16;
-                prev_positions.retain(|&p| p == required_pos);
-            }
-            if prev_positions.is_empty() { continue; }
-
+        for (&id, pivot_pos_list) in &pivot_map {
+            // Check segments to the left
+            let mut current_valid_positions = pivot_pos_list.clone();
             let mut valid_id = true;
-            for i in 1..segments.len() {
-                let next_map = &segment_maps[i];
-                let min_dist = (segments[i-1].len() + min_gaps[i]) as u16;
-                let is_var = is_var_gap[i];
 
-                if let Some(next_pos_list) = next_map.get(&id) {
-                    let mut next_valid_positions = Vec::new();
-                    for &p_next in next_pos_list {
-                        for &p_prev in &prev_positions {
-                            let dist = p_next.checked_sub(p_prev);
+            for i in (0..pivot_idx).rev() {
+                let s_prev = &segments[i];
+                let min_dist = (s_prev.len() + min_gaps[i+1]) as u16;
+                let is_var = is_var_gap[i+1];
+
+                let next_term = match s_prev.len() {
+                    1 => self.s1.search_anywhere((*s_prev.as_bytes()).try_into().unwrap())?,
+                    2 => self.s2.search_anywhere((*s_prev.as_bytes()).try_into().unwrap())?,
+                    3 => self.s3.search_anywhere((*s_prev.as_bytes()).try_into().unwrap())?,
+                    _ => self.s4.search_anywhere(s_prev.as_bytes()[0..4].try_into().unwrap())?,
+                };
+
+                if let Some(prev_pos_list) = next_term.get(&id) {
+                    let mut next_valid = Vec::new();
+                    for &p_prev in prev_pos_list {
+                        for &p_curr in &current_valid_positions {
+                            let dist = p_curr.checked_sub(p_prev);
                             if let Some(d) = dist {
-                                if is_var { if d >= min_dist { next_valid_positions.push(p_next); break; } }
-                                else { if d == min_dist { next_valid_positions.push(p_next); break; } }
+                                if (is_var && d >= min_dist) || (!is_var && d == min_dist) {
+                                    next_valid.push(p_prev);
+                                    break;
+                                }
                             }
                         }
                     }
-                    if next_valid_positions.is_empty() { valid_id = false; break; }
-                    prev_positions = next_valid_positions;
+                    if next_valid.is_empty() { valid_id = false; break; }
+                    current_valid_positions = next_valid;
+                } else {
+                    valid_id = false;
+                    break;
+                }
+            }
+
+            if !valid_id { continue; }
+
+            // Check ^ anchor if pivot wasn't the first segment
+            if starts_with_anchor {
+                let required_pos = min_gaps[0] as u16;
+                current_valid_positions.retain(|&p| p == required_pos);
+                if current_valid_positions.is_empty() { continue; }
+            }
+
+            // Check segments to the right
+            let mut current_valid_positions = pivot_pos_list.clone();
+            for i in pivot_idx+1..segments.len() {
+                let s_prev = &segments[i-1];
+                let min_dist = (s_prev.len() + min_gaps[i]) as u16;
+                let is_var = is_var_gap[i];
+
+                let next_term_map = match segments[i].len() {
+                    1 => self.s1.search_anywhere((*segments[i].as_bytes()).try_into().unwrap())?,
+                    2 => self.s2.search_anywhere((*segments[i].as_bytes()).try_into().unwrap())?,
+                    3 => self.s3.search_anywhere((*segments[i].as_bytes()).try_into().unwrap())?,
+                    _ => self.s4.search_anywhere(segments[i].as_bytes()[0..4].try_into().unwrap())?,
+                };
+
+                if let Some(next_pos_list) = next_term_map.get(&id) {
+                    let mut next_valid = Vec::new();
+                    for &p_next in next_pos_list {
+                        // Optimized: for is_var, we only need to check against the MIN p_curr
+                        if is_var {
+                            if let Some(&min_p) = current_valid_positions.iter().min() {
+                                if p_next >= min_p + min_dist { next_valid.push(p_next); }
+                            }
+                        } else {
+                            for &p_curr in &current_valid_positions {
+                                if p_next == p_curr + min_dist { next_valid.push(p_next); break; }
+                            }
+                        }
+                    }
+                    if next_valid.is_empty() { valid_id = false; break; }
+                    current_valid_positions = next_valid;
                 } else {
                     valid_id = false;
                     break;
@@ -268,11 +455,10 @@ impl WildcardSearcher {
                 if let Some(ref l_mmap) = self.lengths {
                     let text_len = u16::from_le_bytes(l_mmap[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap());
                     let suffix_len = (current_gap + segments.last().unwrap().len()) as u16;
-                    valid_id = prev_positions.iter().any(|&p| p + suffix_len == text_len);
-                } else {
-                    anyhow::bail!("End anchor '$' requires 'lengths.bin'. Please re-index.");
+                    valid_id = current_valid_positions.iter().any(|&p| p + suffix_len == text_len);
                 }
             }
+
             if valid_id { final_ids.push(id); }
         }
         final_ids.sort_unstable();
