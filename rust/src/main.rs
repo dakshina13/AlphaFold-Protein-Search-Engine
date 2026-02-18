@@ -705,11 +705,20 @@ async fn save_lengths(files: &[String], root: &str) -> Result<()> {
 
 async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[String], root: &str) -> Result<()> {
     log_info!("--- Processing {} level ---", ngram_name);
+    let final_data = Path::new(root).join(format!("{}.data", ngram_name));
+    let final_offsets = Path::new(root).join(format!("{}.offsets", ngram_name));
+    let final_starts = Path::new(root).join(format!("{}.starts", ngram_name));
+
+    if final_data.exists() && final_offsets.exists() && final_starts.exists() {
+        log_info!("Final index for {} already exists, skipping level.", ngram_name);
+        return Ok(());
+    }
+
     let chunk_dir = Path::new(root).join("chunks");
     let mut chunk_idx = 0;
     let mut global_doc_id = 0;
 
-    for file_chunk in files.chunks(25) {
+    for file_chunk in files.chunks(20) {
         let data_path = chunk_dir.join(format!("{}_{}.data", ngram_name, chunk_idx));
         let offset_path = chunk_dir.join(format!("{}_{}.offsets", ngram_name, chunk_idx));
         let starts_path = chunk_dir.join(format!("{}_{}.starts", ngram_name, chunk_idx));
@@ -752,7 +761,6 @@ async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[St
     merge_chunks(ngram_name, chunk_idx, root, N).await?;
     Ok(())
 }
-
 async fn create_index_multi(files: &[String], root: &str) -> Result<()> {
     save_lengths(files, root).await?;
     process_ngram_level_multi::<1>("unigram", files, root).await?;
