@@ -681,8 +681,12 @@ fn get_reader(path_or_url: &str) -> Result<Box<dyn Read>> {
 }
 
 async fn save_lengths(files: &[String], root: &str) -> Result<()> {
-    log_info!("Indexing sequence lengths...");
     let path = Path::new(root).join("lengths.bin");
+    if path.exists() {
+        log_info!("lengths.bin already exists, skipping length indexing.");
+        return Ok(());
+    }
+    log_info!("Indexing sequence lengths...");
     let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(path).await?;
     let mut buffer = Vec::with_capacity(10 * 1024 * 1024);
     for f_path in files {
@@ -701,9 +705,26 @@ async fn save_lengths(files: &[String], root: &str) -> Result<()> {
 
 async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[String], root: &str) -> Result<()> {
     log_info!("--- Processing {} level ---", ngram_name);
+    let chunk_dir = Path::new(root).join("chunks");
     let mut chunk_idx = 0;
     let mut global_doc_id = 0;
-    for file_chunk in files.chunks(10) {
+
+    for file_chunk in files.chunks(25) {
+        let data_path = chunk_dir.join(format!("{}_{}.data", ngram_name, chunk_idx));
+        let offset_path = chunk_dir.join(format!("{}_{}.offsets", ngram_name, chunk_idx));
+        let starts_path = chunk_dir.join(format!("{}_{}.starts", ngram_name, chunk_idx));
+
+        if data_path.exists() && offset_path.exists() && starts_path.exists() {
+            log_info!("Chunk {} already exists, counting records to sync doc_id...", chunk_idx);
+            for f_path in file_chunk {
+                let reader = get_reader(f_path)?;
+                let mut rdr = CsvReader::from_reader(GzDecoder::new(reader));
+                global_doc_id += rdr.records().count() as u64;
+            }
+            chunk_idx += 1;
+            continue;
+        }
+
         let mut map: HashMap<([u8; N], u16), Vec<u64>> = HashMap::new();
         for f_path in file_chunk {
             log_info!("Indexing {}...", f_path);
