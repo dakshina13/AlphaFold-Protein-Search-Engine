@@ -328,6 +328,47 @@ async fn write_ngram_chunk<const N: usize>(
     Ok(())
 }
 
+async fn generate_starts(ngram_name: &str, root_path: &str, term_size: usize) -> Result<()> {
+    log_info!("Generating starts for {}...", ngram_name);
+    let offset_path = Path::new(root_path).join(format!("{}.offsets", ngram_name));
+    let starts_path = Path::new(root_path).join(format!("{}.starts", ngram_name));
+
+    if !offset_path.exists() {
+        anyhow::bail!("Offset file not found: {:?}", offset_path);
+    }
+
+    let offset_file = StdFile::open(&offset_path)?;
+    let offset_mmap = unsafe { Mmap::map(&offset_file)? };
+
+    let entry_size = term_size + 2 + 8 + 8;
+    let num_entries = offset_mmap.len() / entry_size;
+
+    let mut starts_file = OpenOptions::new().write(true).create(true).truncate(true).open(starts_path).await?;
+    let mut buffer = Vec::with_capacity(10 * 1024 * 1024);
+
+    let mut last_term: Option<Vec<u8>> = None;
+
+    for i in 0..num_entries {
+        let start = i * entry_size;
+        let term = &offset_mmap[start..start + term_size];
+
+        if last_term.as_deref() != Some(term) {
+            buffer.extend_from_slice(term);
+            buffer.extend_from_slice(&(i as u64).to_le_bytes());
+            last_term = Some(term.to_vec());
+
+            if buffer.len() > 8 * 1024 * 1024 {
+                starts_file.write_all(&buffer).await?;
+                buffer.clear();
+            }
+        }
+    }
+
+    starts_file.write_all(&buffer).await?;
+    log_info!("Generated starts for {} ({} unique terms).", ngram_name, num_entries);
+    Ok(())
+}
+
 async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, term_size: usize) -> Result<()> {
     log_info!("Merging {} chunks for {}...", num_chunks, ngram_name);
     let chunk_dir = Path::new(root_path).join("chunks");
@@ -466,6 +507,7 @@ async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[St
         chunk_idx += 1;
     }
     merge_chunks(ngram_name, chunk_idx, root, N).await?;
+    generate_starts(ngram_name, root, N).await?;
     Ok(())
 }
 
@@ -522,6 +564,7 @@ async fn main() -> Result<()> {
     println!("  set_metadata_dir <path>  - Set the directory for local .gz files");
     println!("  index_local              - Index .gz files from metadata dir");
     println!("  index_gcs <bucket> [lim] - Index .gz files from a GCS bucket");
+    println!("  generate_starts <ngram>  - Generate the .starts file for an index");
     println!("  search <query>           - Search the index (supports ^, $, ., *)");
     println!("  exit                     - Exit the program");
 
@@ -565,6 +608,18 @@ async fn main() -> Result<()> {
                     log_info!("Completed indexing.");
                 }
                 Err(e) => println!("GCS error: {}", e),
+            }
+        } else if input.starts_with("generate_starts ") {
+            let ngram = input[16..].trim();
+            let size = match ngram {
+                "unigram" => 1,
+                "bigram" => 2,
+                "trigram" => 3,
+                "fourgram" => 4,
+                _ => { println!("Unknown ngram: {}", ngram); continue; }
+            };
+            if let Err(e) = generate_starts(ngram, &root, size).await {
+                println!("Error generating starts: {}", e);
             }
         } else if input.starts_with("search ") {
             let query = &input[7..];
