@@ -717,7 +717,7 @@ async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[St
     let chunk_dir = Path::new(root).join("chunks");
     let mut chunk_idx = 0;
     let mut global_doc_id = 0;
-    let chunk_size = 25; // Use 25 to match the current fourgram run
+    let chunk_size = 23; // Use 23 to match the current fourgram run
 
     for file_chunk in files.chunks(chunk_size) {
         let data_path = chunk_dir.join(format!("{}_{}.data", ngram_name, chunk_idx));
