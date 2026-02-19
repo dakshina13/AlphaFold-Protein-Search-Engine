@@ -1,13 +1,68 @@
+To run rust_indexer, type
+cargo run --release
+
+Once the program starts, change the root directory to where the index files are located or where you want them to be located. For example, if I want the root directory to be /mnt/ssd1 I will type
+set_index_root /mnt/ssd1
+
+To create an index from the metadata files in Google Cloud Storage (GCS), type
+index_gcs tpadf_metadata_1
+
+The index process takes many hours to run, so avoid building an index, but instead copy the following files from the tpadf_metadata_1 bucket to your index_root directory
+lengths.bin
+unigram.starts
+unigram.offsets
+unigram.data      ( 75 GB)
+bigram.starts
+bigram.offsets
+bigram.data       (119 GB)
+trigram.starts
+trigram.offsets
+trigram.data      (150 GB)
+fourgram.starts
+fourgram.offsets  (  2 GB)
+fourgram.data     (186 GB)
+
+To run a search for some string like ACE*YAM, type
+search ACE*YAM
+
+To exit, type
+exit
+
+If you want to use the rust_indexer as a standalone search engine, edit the root variable at the beginning of the main function in main.rs, for example
+   let mut root = "/mnt/ssd1".to_string();
+If you build with
+cargo build --release
+you can run the search for ACE*YAM from the command line directly by typing
+target/release/rust_indexer "ACE*YAM"
+
+
+
 The index directory contains the following files:
 
     The lengths.bin file contains 2 bytes per protein for the length of the amino acid sequence.
 
-    The Ngram.offsets and Ngram.data files together form an inverted index from (term, position) to a vector of document_ids. A term is an ngram of amino acids. A position is a number in [0, max length(amino acid sequence)-1]. The document_ids identify the proteins starting with 0. There are four sets of files depending on the length of the term: unigram, bigram, trigram, and fourgram.
+    The Ngram.starts, Ngram.offsets, and Ngram.data files together form an inverted index from TERM to POSITIONS in DOCUMENT_IDS. A TERM is an ngram of amino acids. A POSITION is a number in [0, max length(amino acid sequence)-1]. The DOCUMENT_IDS identify the proteins starting with 0. There are four sets of files depending on the length of the term: unigram, bigram, trigram, and fourgram.
 
-    The Ngram.offsets file contains a map from (term, position) to (offset, length) in the Ngram.data file. The entries are lexicographically ordered by (term, position) in ascending order.  Each entry contains N + 2 + 8 + 8 bytes where N=1 for unigram, ..., N=4 for fourgram. The first 2 bytes after the term specify the position, the next 8 bytes specify the offset, and the last 8 bytes specify the length. Since the size of an entry is fixed and the entries are sorted, a binary search finds a given (term, position).
+    The Ngram.starts file contains a vector of (TERM, START) that holds a map from TERM to START in the Ngrams.offsets file. The TERMS are lexicographically sorted in ascending order to enable binary search. Each entry contains N + 8 bytes where N=1 for unigram, ..., N=4 for fourgram, and the 8 bytes after the TERM specify the START location in the Ngrams.offsets file where all the POSITION maps for this TERM start. The POSITION maps for each TERM in Ngrams.offsets end just before the START of the maps for the next TERM or the end of the Ngrams.offsets file for the last TERM.  There are 20 entries for unigram (for the 20 amino acids), 4000 entries for bigram, 8,000 entries for trigram, and 160,000 entries for fourgram.
+ 
+    The Ngram.offsets file contains a vector of (POSITION, OFFSET) that holds a map from POSITION to OFFSET in the Ngram.data file. The entries are in ascending order of POSITION to enable binary search.  Each entry contains 2 + 8 bytes where 2 bytes specify the POSITION and 8 bytes specify the OFFSET.
 
-    The Ngram.data file contains vectors of document_ids. The number of vectors is equal to the number of entries in the Ngram.offsets file. Each vector starts at offset and contains length bytes that hold variable-length delta-encoded document_ids in ascending order.
+    The Ngram.data file contains a vector of variable-length vectors of DOCUMENT_IDS. The number of vectors in Ngram.data is equal to the number of (POSITION, OFFSET) entries in the Ngram.offsets file. Each vector starts at OFFSET for this POSITION and ends at the OFFSET for the next POSITION (or the OFFSET for first POSITION of the next TERM if this is the last POSITION for the current TERM).  The vectors hold variable-length delta-encoded DOCUMENT_IDS in ascending order. The vectors are decoded into 8 byte DOCUMENT_IDS after they are read from disk to memory to enable efficient binary search within a vector and efficient intersection operation between two vectors.
 
 The chunks directory holds temporary files during index construction.
 
-    Each input metadata file number M is processed to produce an Ngram_M.offsets file and an Ngram_M.data file. The format of the Ngram_M.offsets files is the same as the Ngram.offsets file and the format of the Ngram_M.data files is the same as the Ngram.data file. All the Ngram_M.offsets files are merged to a Ngram.offsets file which is larger than the maximum size of the Ngram_M.offsets file.  All the Ngram_M.data files are merged to a Ngram.data file which is roughly the sum of the sizes of all the Ngram_M.data files. The merge function uses a priority queue to combine the postings from the Ngram_M files. After the merge completes, the Ngram_M.offsets and Ngram_M.data files are removed from the chunks directory.
+    A chunk of 23 metadata files is processed to produce an Ngram_M.offsets file and an Ngram_M.data file where M indicates the chunk ID. The number 23 was experimentally chosen for the construction of fourgram index to be high enough to allow processing of the 450 metadata files such that the intermediate chunk files along with the merged files fit within a 375 GB SSD and low enough for processing each chunk without swapping to disk for a machine with 64 GB RAM.
+
+    The format of the Ngram_M.starts, Ngram_M.offsets, and Ngram_M.data chunk files match the format of the merged Ngram.starts, Ngram.offsets and Ngram.data files. All the Ngram_M.starts files are merged to a Ngram.starts file which is larger than the maximum size of all Ngram_M.starts files. All the Ngram_M.offsets files are merged to a Ngram.offsets file which is larger than the maximum size of all Ngram_M.offsets files.  All the Ngram_M.data files are merged to a Ngram.data file which is roughly the sum of the sizes of all Ngram_M.data files. The merge function uses a priority queue to combine the postings from the Ngram_M files. As soon as the merge completes processing any Ngram_M.starts, Ngram_M.offsets and Ngram_M.data files, all three files are removed from the chunks directory. This eager deletion of the chunks files as the merged files are built avoids needing twice the disk space for a strategy that deletes all the chunks file after the merge completes.
+
+
+
+The index was built on a Google Cloud Compute c4a-highmem-8-lssd virtual machine with Google Axion ARM64 architecture, 8 vCPUs running at 2GHz, 64 MB RAM, and 2 local nvme SSDs of 375 GB each.
+
+The time that it took a Rust program to build the following files along with their sizes is:
+
+lengths.bin: 9 minutes, 429 MB
+unigram: 1 hour 41 minutes, 75 GB
+bigram: 2 hour 59 minutes, 119 GB
+trigram: 4 hour 37 minutes, 150 GB
+fourgram: 8 hour 39 minutes, 186 GB
