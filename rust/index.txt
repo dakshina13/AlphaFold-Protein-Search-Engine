@@ -63,6 +63,6 @@ The time that it took a Rust program to build the following files along with the
 
 lengths.bin: 9 minutes, 429 MB
 unigram: 1 hour 41 minutes, 75 GB
-bigram: hour minutes, 119 GB
-trigram: hour minutes, 150 GB
+bigram: 2 hour 59 minutes, 119 GB
+trigram: 4 hour 37 minutes, 150 GB
 fourgram: 8 hour 39 minutes, 186 GB

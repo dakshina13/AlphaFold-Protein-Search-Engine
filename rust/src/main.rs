@@ -94,26 +94,59 @@ impl<const N: usize> NgramSearcher<N> {
             None => return Ok(results),
         };
 
-        for idx in start_idx..end_idx {
-            let start = idx * self.entry_size;
-            let pos = u16::from_le_bytes(self.offset_mmap[start..start + 2].try_into().unwrap());
-            let offset = u64::from_le_bytes(self.offset_mmap[start + 2..start + 10].try_into().unwrap());
+        // If we have many entries, we'll collect them all and sort to be faster than HashMap inserts
+        let total_estimated_hits = (end_idx - start_idx) * 100; // heuristic
 
-            let next_offset = if idx + 1 < num_entries {
-                u64::from_le_bytes(self.offset_mmap[(idx + 1) * self.entry_size + 2..(idx + 1) * self.entry_size + 10].try_into().unwrap())
-            } else {
-                self.data_mmap.len() as u64
-            };
-            let length = next_offset - offset;
+        if total_estimated_hits > 100000 {
+            let mut all_hits = Vec::with_capacity(total_estimated_hits);
+            for idx in start_idx..end_idx {
+                let start = idx * self.entry_size;
+                let pos = u16::from_le_bytes(self.offset_mmap[start..start + 2].try_into().unwrap());
+                let offset = u64::from_le_bytes(self.offset_mmap[start + 2..start + 10].try_into().unwrap());
 
-            let encoded_data = &self.data_mmap[offset as usize..(offset + length) as usize];
-            let mut cursor = Cursor::new(encoded_data);
-            let mut last_doc_id = 0;
-            while (cursor.position() as usize) < encoded_data.len() {
-                let delta = cursor.read_u64_varint()?;
-                let doc_id = last_doc_id + delta;
+                let next_offset = if idx + 1 < num_entries {
+                    u64::from_le_bytes(self.offset_mmap[(idx + 1) * self.entry_size + 2..(idx + 1) * self.entry_size + 10].try_into().unwrap())
+                } else {
+                    self.data_mmap.len() as u64
+                };
+                let length = next_offset - offset;
+
+                let encoded_data = &self.data_mmap[offset as usize..(offset + length) as usize];
+                let mut cursor = Cursor::new(encoded_data);
+                let mut last_doc_id = 0;
+                while (cursor.position() as usize) < encoded_data.len() {
+                    let delta = cursor.read_u64_varint()?;
+                    let doc_id = last_doc_id + delta;
+                    all_hits.push((doc_id, pos));
+                    last_doc_id = doc_id;
+                }
+            }
+            all_hits.sort_unstable_by_key(|h| h.0);
+            for (doc_id, pos) in all_hits {
                 results.entry(doc_id).or_default().push(pos);
-                last_doc_id = doc_id;
+            }
+        } else {
+            for idx in start_idx..end_idx {
+                let start = idx * self.entry_size;
+                let pos = u16::from_le_bytes(self.offset_mmap[start..start + 2].try_into().unwrap());
+                let offset = u64::from_le_bytes(self.offset_mmap[start + 2..start + 10].try_into().unwrap());
+
+                let next_offset = if idx + 1 < num_entries {
+                    u64::from_le_bytes(self.offset_mmap[(idx + 1) * self.entry_size + 2..(idx + 1) * self.entry_size + 10].try_into().unwrap())
+                } else {
+                    self.data_mmap.len() as u64
+                };
+                let length = next_offset - offset;
+
+                let encoded_data = &self.data_mmap[offset as usize..(offset + length) as usize];
+                let mut cursor = Cursor::new(encoded_data);
+                let mut last_doc_id = 0;
+                while (cursor.position() as usize) < encoded_data.len() {
+                    let delta = cursor.read_u64_varint()?;
+                    let doc_id = last_doc_id + delta;
+                    results.entry(doc_id).or_default().push(pos);
+                    last_doc_id = doc_id;
+                }
             }
         }
         Ok(results)
@@ -306,136 +339,127 @@ impl WildcardSearcher {
                 QueryPart::AnySequence => current_is_var = true,
             }
         }
+        let final_gap = current_gap;
+        let final_is_var = current_is_var;
 
         if segments.is_empty() { anyhow::bail!("Query must contain fixed segments"); }
 
-        // Frequency-based planning: find the segment with the fewest occurrences
+        // 1. Fetch maps for all segments.
+        let mut segment_maps = Vec::with_capacity(segments.len());
+        for s in &segments {
+            let map = match s.len() {
+                1 => self.s1.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
+                2 => self.s2.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
+                3 => self.s3.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
+                _ => self.s4.search_anywhere(s.as_bytes()[0..4].try_into().unwrap())?,
+            };
+            if map.is_empty() { return Ok(Vec::new()); }
+            segment_maps.push(map);
+        }
+
+        // 2. Planning
         let mut min_count = usize::MAX;
         let mut pivot_idx = 0;
-        let mut counts = Vec::with_capacity(segments.len());
-
-        for (i, s) in segments.iter().enumerate() {
-            let count = match s.len() {
-                1 => self.s1.get_term_count((*s.as_bytes()).try_into().unwrap()),
-                2 => self.s2.get_term_count((*s.as_bytes()).try_into().unwrap()),
-                3 => self.s3.get_term_count((*s.as_bytes()).try_into().unwrap()),
-                _ => self.s4.get_term_count(s.as_bytes()[0..4].try_into().unwrap()),
-            };
-            counts.push(count);
-            if count < min_count {
-                min_count = count;
+        for (i, map) in segment_maps.iter().enumerate() {
+            if map.len() < min_count {
+                min_count = map.len();
                 pivot_idx = i;
             }
         }
 
-        if min_count == 0 { return Ok(Vec::new()); }
+        let mut abs_min_dists = vec![0i32; segments.len()];
+        let mut d = 0i32;
+        for i in 0..segments.len() {
+            d += min_gaps[i] as i32;
+            abs_min_dists[i] = d;
+            d += segments[i].len() as i32;
+        }
 
-        // Start with the pivot segment
-        let pivot_s = &segments[pivot_idx];
-        let pivot_map = match pivot_s.len() {
-            1 => self.s1.search_anywhere((*pivot_s.as_bytes()).try_into().unwrap())?,
-            2 => self.s2.search_anywhere((*pivot_s.as_bytes()).try_into().unwrap())?,
-            3 => self.s3.search_anywhere((*pivot_s.as_bytes()).try_into().unwrap())?,
-            _ => self.s4.search_anywhere(pivot_s.as_bytes()[0..4].try_into().unwrap())?,
-        };
+        let mut rel_min_dists = vec![0i32; segments.len()];
+        let mut has_var_between = vec![false; segments.len()];
+        let (mut d_f, mut v_f) = (0i32, false);
+        for i in pivot_idx + 1..segments.len() {
+            d_f += (segments[i-1].len() + min_gaps[i]) as i32;
+            v_f |= is_var_gap[i];
+            rel_min_dists[i] = d_f;
+            has_var_between[i] = v_f;
+        }
+        let (mut d_b, mut v_b) = (0i32, false);
+        for i in (0..pivot_idx).rev() {
+            d_b -= (segments[i].len() + min_gaps[i+1]) as i32;
+            v_b |= is_var_gap[i+1];
+            rel_min_dists[i] = d_b;
+            has_var_between[i] = v_b;
+        }
 
-        let mut final_ids = Vec::new();
-        for (&id, pivot_pos_list) in &pivot_map {
-            // Check segments to the left
-            let mut current_valid_positions = pivot_pos_list.clone();
-            let mut valid_id = true;
+        // 3. Intersection
+        let mut candidates = segment_maps[pivot_idx].clone();
+        for i in 0..segments.len() {
+            if i == pivot_idx { continue; }
+            let rel_min = rel_min_dists[i];
+            let is_var = has_var_between[i];
+            let next_map = &segment_maps[i];
 
-            for i in (0..pivot_idx).rev() {
-                let s_prev = &segments[i];
-                let min_dist = (s_prev.len() + min_gaps[i+1]) as u16;
-                let is_var = is_var_gap[i+1];
-
-                let next_term = match s_prev.len() {
-                    1 => self.s1.search_anywhere((*s_prev.as_bytes()).try_into().unwrap())?,
-                    2 => self.s2.search_anywhere((*s_prev.as_bytes()).try_into().unwrap())?,
-                    3 => self.s3.search_anywhere((*s_prev.as_bytes()).try_into().unwrap())?,
-                    _ => self.s4.search_anywhere(s_prev.as_bytes()[0..4].try_into().unwrap())?,
-                };
-
-                if let Some(prev_pos_list) = next_term.get(&id) {
-                    let mut next_valid = Vec::new();
-                    for &p_prev in prev_pos_list {
-                        for &p_curr in &current_valid_positions {
-                            let dist = p_curr.checked_sub(p_prev);
-                            if let Some(d) = dist {
-                                if (is_var && d >= min_dist) || (!is_var && d == min_dist) {
-                                    next_valid.push(p_prev);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    if next_valid.is_empty() { valid_id = false; break; }
-                    current_valid_positions = next_valid;
-                } else {
-                    valid_id = false;
-                    break;
-                }
-            }
-
-            if !valid_id { continue; }
-
-            // Check ^ anchor if pivot wasn't the first segment
-            if starts_with_anchor {
-                let required_pos = min_gaps[0] as u16;
-                current_valid_positions.retain(|&p| p == required_pos);
-                if current_valid_positions.is_empty() { continue; }
-            }
-
-            // Check segments to the right
-            let mut current_valid_positions = pivot_pos_list.clone();
-            for i in pivot_idx+1..segments.len() {
-                let s_prev = &segments[i-1];
-                let min_dist = (s_prev.len() + min_gaps[i]) as u16;
-                let is_var = is_var_gap[i];
-
-                let next_term_map = match segments[i].len() {
-                    1 => self.s1.search_anywhere((*segments[i].as_bytes()).try_into().unwrap())?,
-                    2 => self.s2.search_anywhere((*segments[i].as_bytes()).try_into().unwrap())?,
-                    3 => self.s3.search_anywhere((*segments[i].as_bytes()).try_into().unwrap())?,
-                    _ => self.s4.search_anywhere(segments[i].as_bytes()[0..4].try_into().unwrap())?,
-                };
-
-                if let Some(next_pos_list) = next_term_map.get(&id) {
-                    let mut next_valid = Vec::new();
-                    for &p_next in next_pos_list {
-                        // Optimized: for is_var, we only need to check against the MIN p_curr
-                        if is_var {
-                            if let Some(&min_p) = current_valid_positions.iter().min() {
-                                if p_next >= min_p + min_dist { next_valid.push(p_next); }
-                            }
+            candidates.retain(|id, pivot_positions| {
+                if let Some(next_positions) = next_map.get(id) {
+                    pivot_positions.retain(|&p_pivot| {
+                        let target_min = p_pivot as i32 + rel_min;
+                        if rel_min >= 0 {
+                            next_positions.iter().any(|&p_next| (is_var && p_next as i32 >= target_min) || (!is_var && p_next as i32 == target_min))
                         } else {
-                            for &p_curr in &current_valid_positions {
-                                if p_next == p_curr + min_dist { next_valid.push(p_next); break; }
-                            }
+                            next_positions.iter().any(|&p_next| (is_var && p_next as i32 <= target_min) || (!is_var && p_next as i32 == target_min))
+                        }
+                    });
+                    !pivot_positions.is_empty()
+                } else {
+                    false
+                }
+            });
+            if candidates.is_empty() { return Ok(Vec::new()); }
+        }
+
+        // 4. Final verification
+        let mut final_ids = Vec::new();
+        for (id, pivot_positions) in candidates {
+            let t_len = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()));
+
+            let mut any_pivot_pos_works = false;
+            for &p_pivot in &pivot_positions {
+                if starts_with_anchor {
+                    let pivot_abs_pos = abs_min_dists[pivot_idx];
+                    let pivot_is_var_before = (0..=pivot_idx).any(|i| is_var_gap[i]);
+                    if (pivot_is_var_before && p_pivot < pivot_abs_pos as u16) || (!pivot_is_var_before && p_pivot != pivot_abs_pos as u16) { continue; }
+                }
+
+                if ends_with_anchor {
+                    if let Some(tl) = t_len {
+                        let last_idx = segments.len() - 1;
+                        let last_seg_len = segments[last_idx].len() as i32;
+                        let rel_min = rel_min_dists[last_idx];
+                        let is_var = has_var_between[last_idx];
+
+                        if final_is_var {
+                            if (tl as i32) < p_pivot as i32 + rel_min + last_seg_len + final_gap as i32 { continue; }
+                        } else {
+                            let req_last_pos = tl as i32 - final_gap as i32 - last_seg_len;
+                            if req_last_pos < 0 { continue; }
+                            let target_min = p_pivot as i32 + rel_min;
+                            if (is_var && req_last_pos < target_min) || (!is_var && req_last_pos != target_min) { continue; }
+                            if !segment_maps[last_idx].get(&id).map_or(false, |pos_list| pos_list.contains(&(req_last_pos as u16))) { continue; }
                         }
                     }
-                    if next_valid.is_empty() { valid_id = false; break; }
-                    current_valid_positions = next_valid;
-                } else {
-                    valid_id = false;
-                    break;
                 }
+                any_pivot_pos_works = true;
+                break;
             }
-
-            if valid_id && ends_with_anchor {
-                if let Some(ref l_mmap) = self.lengths {
-                    let text_len = u16::from_le_bytes(l_mmap[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap());
-                    let suffix_len = (current_gap + segments.last().unwrap().len()) as u16;
-                    valid_id = current_valid_positions.iter().any(|&p| p + suffix_len == text_len);
-                }
-            }
-
-            if valid_id { final_ids.push(id); }
+            if any_pivot_pos_works { final_ids.push(id); }
         }
         final_ids.sort_unstable();
         Ok(final_ids)
     }
+
+
+
 }
 
 #[derive(Eq, PartialEq)]
@@ -799,8 +823,9 @@ async fn main() -> Result<()> {
     let mut metadata_dir = "C:\\Users\\pkolt\\Downloads".to_string();
 
     let args: Vec<String> = std::env::args().collect();
-    if args.len() > 1 {
-        let query = &args[1];
+    if args.len() > 2 {
+        let root = &args[1];
+        let query = &args[2];
         match WildcardSearcher::new(&root) {
             Ok(ws) => {
                 let start = std::time::Instant::now();
