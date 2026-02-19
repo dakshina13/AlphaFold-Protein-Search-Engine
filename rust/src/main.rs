@@ -57,6 +57,35 @@ impl<const N: usize> NgramSearcher<N> {
         0
     }
 
+    pub fn get_postings_slice(&self, target_term: [u8; N], target_pos: u16) -> Result<Option<&[u8]>> {
+        let starts = &self.starts_mmap; let es = N + 8; let num = starts.len() / es;
+        let mut low = 0; let mut high = num; let mut term_idx = None;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            match starts[mid*es..mid*es+N].cmp(&target_term) {
+                Ordering::Equal => { term_idx = Some(mid); break; }
+                Ordering::Less => low = mid + 1, Ordering::Greater => high = mid,
+            }
+        }
+        if let Some(idx) = term_idx {
+            let mut s = u64::from_le_bytes(starts[idx*es+N..idx*es+N+8].try_into().unwrap()) as usize;
+            let mut e = if idx+1 < num { u64::from_le_bytes(starts[(idx+1)*es+N..(idx+1)*es+N+8].try_into().unwrap()) as usize } else { self.offset_mmap.len()/10 };
+            while s < e {
+                let mid = s + (e - s) / 2;
+                let p = u16::from_le_bytes(self.offset_mmap[mid*10..mid*10+2].try_into().unwrap());
+                match p.cmp(&target_pos) {
+                    Ordering::Equal => {
+                        let off = u64::from_le_bytes(self.offset_mmap[mid*10+2..mid*10+10].try_into().unwrap());
+                        let n_off = if mid+1 < self.offset_mmap.len()/10 { u64::from_le_bytes(self.offset_mmap[(mid+1)*10+2..(mid+1)*10+10].try_into().unwrap()) } else { self.data_mmap.len() as u64 };
+                        return Ok(Some(&self.data_mmap[off as usize..n_off as usize]));
+                    }
+                    Ordering::Less => s = mid + 1, Ordering::Greater => e = mid,
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn get_term_postings_slices(&self, target_term: [u8; N]) -> Result<Vec<(u16, &[u8])>> {
         let starts = &self.starts_mmap; let es = N + 8; let num = starts.len() / es;
         let mut low = 0; let mut high = num; let mut found = None;
@@ -72,10 +101,10 @@ impl<const N: usize> NgramSearcher<N> {
             let s = u64::from_le_bytes(starts[idx*es+N..idx*es+N+8].try_into().unwrap()) as usize;
             let e = if idx+1 < num { u64::from_le_bytes(starts[(idx+1)*es+N..(idx+1)*es+N+8].try_into().unwrap()) as usize } else { self.offset_mmap.len()/10 };
             for i in s..e {
-                let pos = u16::from_le_bytes(self.offset_mmap[i*10..i*10+2].try_into().unwrap());
-                let off = u64::from_le_bytes(self.offset_mmap[i*10 + 2..i*10 + 10].try_into().unwrap());
+                let p = u16::from_le_bytes(self.offset_mmap[i*10..i*10+2].try_into().unwrap());
+                let off = u64::from_le_bytes(self.offset_mmap[i*10+2..i*10+10].try_into().unwrap());
                 let n_off = if i+1 < self.offset_mmap.len()/10 { u64::from_le_bytes(self.offset_mmap[(i+1)*10+2..(i+1)*10+10].try_into().unwrap()) } else { self.data_mmap.len() as u64 };
-                res.push((pos, &self.data_mmap[off as usize..n_off as usize]));
+                res.push((p, &self.data_mmap[off as usize..n_off as usize]));
             }
         }
         Ok(res)
@@ -94,14 +123,10 @@ impl<const N: usize> NgramSearcher<N> {
     }
 
     pub fn contains_doc_id(&self, target_term: [u8; N], target_pos: u16, doc_id: u64) -> Result<bool> {
-        let slices = self.get_term_postings_slices(target_term)?;
-        for (p, slice) in slices {
-            if p == target_pos {
-                let mut c = Cursor::new(slice); let mut last = 0;
-                while (c.position() as usize) < slice.len() {
-                    if let Ok(d) = c.read_u64_varint() { last += d; if last == doc_id { return Ok(true); } if last > doc_id { break; } } else { break; }
-                }
-                return Ok(false);
+        if let Some(slice) = self.get_postings_slice(target_term, target_pos)? {
+            let mut c = Cursor::new(slice); let mut last = 0;
+            while (c.position() as usize) < slice.len() {
+                if let Ok(d) = c.read_u64_varint() { last += d; if last == doc_id { return Ok(true); } if last > doc_id { break; } } else { break; }
             }
         }
         Ok(false)
@@ -151,10 +176,10 @@ impl WildcardSearcher {
         let rarest_idx = sorted_indices[0]; if segment_data[rarest_idx].1 == 0 { return Ok(Vec::new()); }
 
         let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000);
-        let bs_low = (num_docs / 100).max(500); let bs_high = num_docs / 2;
+        let bitset_threshold = (num_docs / 100).max(500); 
         let bitsets: DashMap<usize, Vec<AtomicU64>> = DashMap::new();
         sorted_indices.par_iter().skip(1).for_each(|&i| {
-            if segment_data[i].1 > bs_low && segment_data[i].1 < bs_high {
+            if segment_data[i].1 > bitset_threshold && segment_data[i].1 < 10_000_000 {
                 let bits: Vec<AtomicU64> = (0..(num_docs+63)/64).map(|_| AtomicU64::new(0)).collect();
                 segment_data[i].0.par_iter().for_each(|(_, sl)| {
                     let mut c = Cursor::new(sl); let mut last = 0; while (c.position() as usize) < sl.len() { if let Ok(d) = c.read_u64_varint() { last+=d; bits[(last/64) as usize].fetch_or(1<<(last%64), AtomicOrdering::Relaxed); } else { break; } }
@@ -170,43 +195,63 @@ impl WildcardSearcher {
         let (mut db, mut vb) = (0i32, false); for i in (0..rarest_idx).rev() { db -= segments[i].len() as i32 + min_gaps[i+1]; vb|=is_var_gap[i+1]; rel_min[i]=db; has_var[i]=vb; }
 
         let rare_map_cache: DashMap<usize, HashMap<u64, Vec<u16>>> = DashMap::new(); 
-        let m_c = AtomicUsize::new(0); let max_m = limit.unwrap_or(usize::MAX);
+        let m_count = AtomicUsize::new(0); let max_m = limit.unwrap_or(usize::MAX);
         
         let verify = |id: u64, p_p: u16| -> bool {
-            if m_c.load(AtomicOrdering::Relaxed) >= max_m { return false; }
+            if m_count.load(AtomicOrdering::Relaxed) >= max_m { return false; }
             for entry in bitsets.iter() { let b = entry.value(); if (b[(id/64) as usize].load(AtomicOrdering::Relaxed) & (1<<(id%64))) == 0 { return false; } }
-            let t_l = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()));
-            if starts_with_anchor { let p_a = abs_min[rarest_idx]; let v_b = (0..=rarest_idx).any(|i| is_var_gap[i]); if (v_b && p_p < p_a as u16) || (!v_b && p_p != p_a as u16) { return false; } }
+            
+            let t_len = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()));
+            if starts_with_anchor { 
+                let p_a = abs_min[rarest_idx]; 
+                let v_b = (0..=rarest_idx).any(|i| is_var_gap[i]); 
+                if (v_b && p_p < p_a as u16) || (!v_b && p_p != p_a as u16) { return false; } 
+            }
+            
             let mut forced_last = None;
-            if ends_with_anchor { if let Some(tl) = t_l { 
+            if ends_with_anchor { if let Some(tl) = t_len { 
                 let l_idx = segments.len()-1; let l_len = segments[l_idx].len() as i32; let r_m = rel_min[l_idx]; let is_v = has_var[l_idx];
                 let min_p_last = p_p as i32 + r_m;
                 if trailing_cv { if (tl as i32) < min_p_last + l_len + trailing_cg as i32 { return false; } }
                 else { let p_req = tl as i32 - trailing_cg as i32 - l_len; if p_req < min_p_last { return false; } if !is_v && p_req != min_p_last { return false; } forced_last = Some(p_req as u16); }
             }}
+            
             for i in 0..segments.len() { if i == rarest_idx { continue; } 
                 let s = &segments[i]; let r_m = rel_min[i]; let is_v = has_var[i]; let t_m = (p_p as i32 + r_m) as u16;
-                let mut found = false; let p_req = if i == segments.len()-1 { forced_last } else { None };
+                let mut found = false;
+                let p_req = if i == segments.len()-1 { forced_last } else { None };
+                
                 if let Some(pr) = p_req {
                     found = match s.len() { 1=>self.s1.contains_doc_id(s.as_bytes()[0..1].try_into().unwrap(), pr, id), 2=>self.s2.contains_doc_id(s.as_bytes()[0..2].try_into().unwrap(), pr, id), 3=>self.s3.contains_doc_id(s.as_bytes()[0..3].try_into().unwrap(), pr, id), _=>self.s4.contains_doc_id(s.as_bytes()[0..4].try_into().unwrap(), pr, id), }.unwrap_or(false);
                 } else if !is_v { 
                     found = match s.len() { 1=>self.s1.contains_doc_id(s.as_bytes()[0..1].try_into().unwrap(), t_m, id), 2=>self.s2.contains_doc_id(s.as_bytes()[0..2].try_into().unwrap(), t_m, id), 3=>self.s3.contains_doc_id(s.as_bytes()[0..3].try_into().unwrap(), t_m, id), _=>self.s4.contains_doc_id(s.as_bytes()[0..4].try_into().unwrap(), t_m, id), }.unwrap_or(false);
                 } else {
-                    let map_e = rare_map_cache.entry(i).or_insert_with(|| {
-                        if segment_data[i].1 < 100_000 { match s.len() { 1=>self.s1.search_anywhere(s.as_bytes()[0..1].try_into().unwrap()), 2=>self.s2.search_anywhere(s.as_bytes()[0..2].try_into().unwrap()), 3=>self.s3.search_anywhere(s.as_bytes()[0..3].try_into().unwrap()), _=>self.s4.search_anywhere(s.as_bytes()[0..4].try_into().unwrap()), }.unwrap_or_default() } else { HashMap::new() }
+                    let map_entry = rare_map_cache.entry(i).or_insert_with(|| {
+                        if segment_data[i].1 < 100_000 {
+                            match s.len() { 1=>self.s1.search_anywhere(s.as_bytes()[0..1].try_into().unwrap()), 2=>self.s2.search_anywhere(s.as_bytes()[0..2].try_into().unwrap()), 3=>self.s3.search_anywhere(s.as_bytes()[0..3].try_into().unwrap()), _=>self.s4.search_anywhere(s.as_bytes()[0..4].try_into().unwrap()), }.unwrap_or_default()
+                        } else { HashMap::new() }
                     });
-                    if !map_e.is_empty() { if let Some(pl) = map_e.get(&id) { if r_m > 0 { found = pl.iter().any(|&p| p >= t_m); } else { found = pl.iter().any(|&p| p <= t_m); } } }
-                    else { for &(p, sl) in &segment_data[i].0 { if (r_m > 0 && p >= t_m) || (r_m < 0 && p <= t_m) { let mut c = Cursor::new(sl); let mut last = 0;
-                                while (c.position() as usize) < sl.len() { if let Ok(d) = c.read_u64_varint() { last += d; if last == id { found = true; break; } if last > id { break; } } else { break; } } } if found { break; } } }
+                    if !map_entry.is_empty() {
+                        if let Some(pl) = map_entry.get(&id) { if r_m > 0 { found = pl.iter().any(|&p| p >= t_m); } else { found = pl.iter().any(|&p| p <= t_m); } }
+                    } else {
+                        for &(p, sl) in &segment_data[i].0 {
+                            if (r_m > 0 && p >= t_m) || (r_m < 0 && p <= t_m) {
+                                let mut c = Cursor::new(sl); let mut last = 0;
+                                while (c.position() as usize) < sl.len() { if let Ok(d) = c.read_u64_varint() { last += d; if last == id { found = true; break; } if last > id { break; } } else { break; } }
+                            }
+                            if found { break; }
+                        }
+                    }
                 }
                 if !found { return false; }
             } true
         };
+        
         let (tx, rx) = std::sync::mpsc::channel();
         segment_data[rarest_idx].0.par_iter().for_each_with(tx, |tx, &(p_p, sl)| {
             let mut c = Cursor::new(sl); let mut last = 0; while (c.position() as usize) < sl.len() {
-                if m_c.load(AtomicOrdering::Relaxed) >= max_m { break; }
-                if let Ok(d) = c.read_u64_varint() { last += d; if verify(last, p_p) { if m_c.fetch_add(1, AtomicOrdering::Relaxed) < max_m { let _ = tx.send(last); } else { break; } } } else { break; }
+                if m_count.load(AtomicOrdering::Relaxed) >= max_m { break; }
+                if let Ok(d) = c.read_u64_varint() { last += d; if verify(last, p_p) { if m_count.fetch_add(1, AtomicOrdering::Relaxed) < max_m { let _ = tx.send(last); } else { break; } } } else { break; }
             }
         });
         let mut res = Vec::new(); while let Ok(id) = rx.try_recv() { res.push(id); } res.sort_unstable(); res.dedup(); if let Some(l) = limit { res.truncate(l); } Ok(res)
@@ -226,10 +271,10 @@ impl WildcardSearcher {
         let mut sorted_indices: Vec<usize> = (0..segments.len()).collect(); sorted_indices.sort_by_key(|&i| segment_data[i].1);
         let rarest_idx = sorted_indices[0]; if segment_data[rarest_idx].1 == 0 { return Ok(Vec::new()); }
         let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000);
-        let bs_low = (num_docs / 100).max(500); let bs_high = num_docs / 2;
+        let bitset_threshold = (num_docs / 100).max(500); 
         let bitsets: DashMap<usize, Vec<AtomicU64>> = DashMap::new();
         sorted_indices.par_iter().skip(1).for_each(|&i| {
-            if segment_data[i].1 > bs_low && segment_data[i].1 < bs_high {
+            if segment_data[i].1 > bitset_threshold && segment_data[i].1 < 10_000_000 {
                 let bits: Vec<AtomicU64> = (0..(num_docs+63)/64).map(|_| AtomicU64::new(0)).collect();
                 segment_data[i].0.par_iter().for_each(|(_, sl)| {
                     let mut c = Cursor::new(sl); let mut last = 0; while (c.position() as usize) < sl.len() { if let Ok(d) = c.read_u64_varint() { last+=d; bits[(last/64) as usize].fetch_or(1<<(last%64), AtomicOrdering::Relaxed); } else { break; } }
