@@ -569,7 +569,7 @@ impl WildcardSearcher {
                 3 => self.s3.get_term_postings_slices((*s.as_bytes()).try_into().unwrap())?,
                 _ => self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap())?,
             };
-            
+
             let mut heap = BinaryHeap::new();
             let mut iters: Vec<(u16, Cursor<&[u8]>, u64)> = postings.into_iter().map(|(p, slice)| (p, Cursor::new(slice), 0u64)).collect();
             for i in 0..iters.len() {
@@ -611,7 +611,7 @@ impl WildcardSearcher {
                 3 => self.s3.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
                 _ => self.s4.search_anywhere(s.as_bytes()[0..4].try_into().unwrap())?,
             };
-            
+
             let mut ids: Vec<_> = pivot_map.keys().cloned().collect();
             ids.sort_unstable();
             for id in ids {
@@ -1234,7 +1234,7 @@ async fn main() -> Result<()> {
             if parts.is_empty() { continue; }
             let query = parts[0];
             let limit = parts.get(1).and_then(|s| s.parse::<usize>().ok());
-            
+
             match WildcardSearcher::new(&root) {
                 Ok(ws) => {
                     let start = std::time::Instant::now();
@@ -1255,7 +1255,7 @@ async fn main() -> Result<()> {
             if parts.is_empty() { continue; }
             let query = parts[0];
             let limit = parts.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(10);
-            
+
             match WildcardSearcher::new(&root) {
                 Ok(ws) => {
                     let start = std::time::Instant::now();
