@@ -57,6 +57,7 @@ impl<const N: usize> NgramSearcher<N> {
         let entry_size = 2 + 8; // pos(2) + offset(8)
         Ok(Self { data_mmap, offset_mmap, starts_mmap, entry_size })
     }
+
     pub fn search_anywhere(&self, target_term: [u8; N]) -> Result<HashMap<u64, Vec<u16>>> {
         let mut results: HashMap<u64, Vec<u16>> = HashMap::new();
         let num_entries = self.offset_mmap.len() / self.entry_size;
@@ -182,74 +183,74 @@ impl<const N: usize> NgramSearcher<N> {
         0
     }
 
-        pub fn search(&self, target_term: [u8; N], target_pos: u16) -> Result<Vec<u64>> {
-            let num_entries = self.offset_mmap.len() / self.entry_size;
-            let starts = &self.starts_mmap;
-            let starts_entry_size = N + 8;
-            let num_unique = starts.len() / starts_entry_size;
+    pub fn search(&self, target_term: [u8; N], target_pos: u16) -> Result<Vec<u64>> {
+        let num_entries = self.offset_mmap.len() / self.entry_size;
+        let starts = &self.starts_mmap;
+        let starts_entry_size = N + 8;
+        let num_unique = starts.len() / starts_entry_size;
 
-            let mut l = 0;
-            let mut h = num_unique;
-            let mut found_idx = None;
+        let mut l = 0;
+        let mut h = num_unique;
+        let mut found_idx = None;
 
-            while l < h {
-                let mid = l + (h - l) / 2;
-                let start = mid * starts_entry_size;
-                let term = &starts[start..start + N];
-                match term.cmp(&target_term) {
-                    Ordering::Equal => { found_idx = Some(mid); break; }
-                    Ordering::Less => l = mid + 1,
-                    Ordering::Greater => h = mid,
-                }
+        while l < h {
+            let mid = l + (h - l) / 2;
+            let start = mid * starts_entry_size;
+            let term = &starts[start..start + N];
+            match term.cmp(&target_term) {
+                Ordering::Equal => { found_idx = Some(mid); break; }
+                Ordering::Less => l = mid + 1,
+                Ordering::Greater => h = mid,
             }
-
-            let (mut low, mut high) = match found_idx {
-                Some(idx) => {
-                    let start_entry_off = idx * starts_entry_size + N;
-                    let start_idx = u64::from_le_bytes(starts[start_entry_off..start_entry_off + 8].try_into().unwrap()) as usize;
-                    let end_idx = if idx + 1 < num_unique {
-                        let next_entry_off = (idx + 1) * starts_entry_size + N;
-                        u64::from_le_bytes(starts[next_entry_off..next_entry_off + 8].try_into().unwrap()) as usize
-                    } else {
-                        num_entries
-                    };
-                    (start_idx, end_idx)
-                }
-                None => return Ok(Vec::new()),
-            };
-
-            while low < high {
-                let mid = low + (high - low) / 2;
-                let start = mid * self.entry_size;
-                let pos = u16::from_le_bytes(self.offset_mmap[start..start + 2].try_into().unwrap());
-                match pos.cmp(&target_pos) {
-                    Ordering::Equal => {
-                        let offset = u64::from_le_bytes(self.offset_mmap[start + 2..start + 10].try_into().unwrap());
-                        let next_offset = if mid + 1 < num_entries {
-                            u64::from_le_bytes(self.offset_mmap[(mid + 1) * self.entry_size + 2..(mid + 1) * self.entry_size + 10].try_into().unwrap())
-                        } else {
-                            self.data_mmap.len() as u64
-                        };
-                        let length = next_offset - offset;
-
-                        let encoded_data = &self.data_mmap[offset as usize..(offset + length) as usize];
-                        let mut cursor = Cursor::new(encoded_data);
-                        let mut decoded = Vec::new();
-                        let mut last_doc_id = 0;
-                        while (cursor.position() as usize) < encoded_data.len() {
-                            let delta = cursor.read_u64_varint()?;
-                            let doc_id = last_doc_id + delta;
-                            decoded.push(doc_id);
-                            last_doc_id = doc_id;
-                        }
-                        return Ok(decoded);
-                    }
-                    Ordering::Less => low = mid + 1,
-                    Ordering::Greater => high = mid,
-                }
-            }
-            Ok(Vec::new())
         }
+
+        let (mut low, mut high) = match found_idx {
+            Some(idx) => {
+                let start_entry_off = idx * starts_entry_size + N;
+                let start_idx = u64::from_le_bytes(starts[start_entry_off..start_entry_off + 8].try_into().unwrap()) as usize;
+                let end_idx = if idx + 1 < num_unique {
+                    let next_entry_off = (idx + 1) * starts_entry_size + N;
+                    u64::from_le_bytes(starts[next_entry_off..next_entry_off + 8].try_into().unwrap()) as usize
+                } else {
+                    num_entries
+                };
+                (start_idx, end_idx)
+            }
+            None => return Ok(Vec::new()),
+        };
+
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let start = mid * self.entry_size;
+            let pos = u16::from_le_bytes(self.offset_mmap[start..start + 2].try_into().unwrap());
+            match pos.cmp(&target_pos) {
+                Ordering::Equal => {
+                    let offset = u64::from_le_bytes(self.offset_mmap[start + 2..start + 10].try_into().unwrap());
+                    let next_offset = if mid + 1 < num_entries {
+                        u64::from_le_bytes(self.offset_mmap[(mid + 1) * self.entry_size + 2..(mid + 1) * self.entry_size + 10].try_into().unwrap())
+                    } else {
+                        self.data_mmap.len() as u64
+                    };
+                    let length = next_offset - offset;
+
+                    let encoded_data = &self.data_mmap[offset as usize..(offset + length) as usize];
+                    let mut cursor = Cursor::new(encoded_data);
+                    let mut decoded = Vec::new();
+                    let mut last_doc_id = 0;
+                    while (cursor.position() as usize) < encoded_data.len() {
+                        let delta = cursor.read_u64_varint()?;
+                        let doc_id = last_doc_id + delta;
+                        decoded.push(doc_id);
+                        last_doc_id = doc_id;
+                    }
+                    return Ok(decoded);
+                }
+                Ordering::Less => low = mid + 1,
+                Ordering::Greater => high = mid,
+            }
+        }
+        Ok(Vec::new())
+    }
 
     pub fn get_postings_slice(&self, target_term: [u8; N], target_pos: u16) -> Result<Option<&[u8]>> {
         let num_entries = self.offset_mmap.len() / self.entry_size;
@@ -462,11 +463,6 @@ impl WildcardSearcher {
 
         if rarest_count == 0 { return Ok(Vec::new()); }
 
-        // Intersection strategy:
-        // Use streaming if rarest segment is common (> 100k) AND limit is set.
-        // Otherwise, load full map for rarest and verify.
-        
-        let mut final_ids = Vec::new();
         let mut abs_min_dists = vec![0i32; segments.len()];
         let mut d = 0i32;
         for i in 0..segments.len() {
@@ -495,7 +491,7 @@ impl WildcardSearcher {
         let mut cache: HashMap<(usize, u16), Vec<u64>> = HashMap::new();
         let mut any_map_cache: HashMap<usize, HashMap<u64, Vec<u16>>> = HashMap::new();
 
-        let mut verify_doc = |id: u64, pos_list: &Vec<u16>| -> Result<bool> {
+        let mut verify_doc = |id: u64, pos_list: &[u16]| -> Result<bool> {
             let t_len = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()));
             for &p_pivot in pos_list {
                 if starts_with_anchor {
@@ -550,8 +546,6 @@ impl WildcardSearcher {
                                 };
                                 any_map_cache.insert(i, m); any_map_cache.get(&i).unwrap()
                             } else {
-                                // For common segments with *, we don't load the full map.
-                                // Instead, we'll check if any position works. (Simplified for now)
                                 all_match = false; break;
                             }
                         };
@@ -566,8 +560,8 @@ impl WildcardSearcher {
             Ok(false)
         };
 
+        let mut final_ids = Vec::new();
         if rarest_count > 100000 && limit.is_some() {
-            // Streaming merge from rarest segment
             let s = &segments[rarest_idx];
             let postings = match s.len() {
                 1 => self.s1.get_term_postings_slices((*s.as_bytes()).try_into().unwrap())?,
@@ -627,13 +621,186 @@ impl WildcardSearcher {
                 }
             }
         }
-
         final_ids.sort_unstable();
         Ok(final_ids)
     }
 
+    pub fn search_ranked(&self, query: &str, limit: usize) -> Result<Vec<(u64, f32)>> {
+        let mut q = query.trim();
+        let starts_with_anchor = q.starts_with('^');
+        if starts_with_anchor { q = &q[1..]; }
+        let ends_with_anchor = q.ends_with('$');
+        if ends_with_anchor { q = &q[..q.len()-1]; }
 
+        let parts = Self::parse_query(q);
+        if parts.is_empty() { return Ok(Vec::new()); }
 
+        let mut segments = Vec::new();
+        let mut min_gaps = Vec::new();
+        let mut is_var_gap = Vec::new();
+        let mut current_gap = 0;
+        let mut current_is_var = false;
+
+        for part in parts {
+            match part {
+                QueryPart::Fixed(s) => {
+                    segments.push(s);
+                    min_gaps.push(current_gap);
+                    is_var_gap.push(current_is_var);
+                    current_gap = 0;
+                    current_is_var = false;
+                }
+                QueryPart::AnyOne => current_gap += 1,
+                QueryPart::AnySequence => current_is_var = true,
+            }
+        }
+        let final_gap = current_gap;
+        let final_is_var = current_is_var;
+
+        if segments.is_empty() { anyhow::bail!("Query must contain fixed segments"); }
+
+        let mut segment_maps = Vec::with_capacity(segments.len());
+        let n = self.lengths.as_ref().map(|m| (m.len() / 2) as f32).unwrap_or(100_000_000.0);
+        let mut total_idf = 0.0;
+
+        for s in &segments {
+            let map = match s.len() {
+                1 => self.s1.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
+                2 => self.s2.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
+                3 => self.s3.search_anywhere((*s.as_bytes()).try_into().unwrap())?,
+                _ => self.s4.search_anywhere(s.as_bytes()[0..4].try_into().unwrap())?,
+            };
+            if map.is_empty() { return Ok(Vec::new()); }
+            let df = map.len() as f32;
+            total_idf += (n / (df + 1.0)).ln();
+            segment_maps.push(map);
+        }
+
+        let mut min_count = usize::MAX;
+        let mut pivot_idx = 0;
+        for (i, map) in segment_maps.iter().enumerate() {
+            if map.len() < min_count {
+                min_count = map.len();
+                pivot_idx = i;
+            }
+        }
+
+        let mut abs_min_dists = vec![0i32; segments.len()];
+        let mut d = 0i32;
+        for i in 0..segments.len() {
+            d += min_gaps[i] as i32;
+            abs_min_dists[i] = d;
+            d += segments[i].len() as i32;
+        }
+
+        let mut rel_min_dists = vec![0i32; segments.len()];
+        let mut has_var_between = vec![false; segments.len()];
+        let (mut df, mut vf) = (0i32, false);
+        for i in pivot_idx + 1..segments.len() {
+            df += (segments[i-1].len() + min_gaps[i]) as i32;
+            vf |= is_var_gap[i];
+            rel_min_dists[i] = df;
+            has_var_between[i] = vf;
+        }
+        let (mut db, mut vb) = (0i32, false);
+        for i in (0..pivot_idx).rev() {
+            db -= (segments[i].len() + min_gaps[i+1]) as i32;
+            vb |= is_var_gap[i+1];
+            rel_min_dists[i] = db;
+            has_var_between[i] = vb;
+        }
+
+        let mut heap: BinaryHeap<ScoreEntry> = BinaryHeap::new();
+        let pivot_map = &segment_maps[pivot_idx];
+
+        for (id, pivot_positions) in pivot_map {
+            let t_len = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(*id as usize * 2)..(*id as usize * 2 + 2)].try_into().unwrap()));
+            let mut tf = 0;
+
+            for &p_pivot in pivot_positions {
+                if starts_with_anchor {
+                    let pivot_abs_pos = abs_min_dists[pivot_idx];
+                    let pivot_is_var_before = (0..=pivot_idx).any(|i| is_var_gap[i]);
+                    if (pivot_is_var_before && p_pivot < pivot_abs_pos as u16) || (!pivot_is_var_before && p_pivot != pivot_abs_pos as u16) { continue; }
+                }
+
+                if ends_with_anchor {
+                    if let Some(tl) = t_len {
+                        let l_idx = segments.len() - 1;
+                        let last_seg_len = segments[l_idx].len() as i32;
+                        let r_min = rel_min_dists[l_idx];
+                        let is_v = has_var_between[l_idx];
+                        if final_is_var {
+                            if (tl as i32) < p_pivot as i32 + r_min + last_seg_len + final_gap as i32 { continue; }
+                        } else {
+                            let req = tl as i32 - final_gap as i32 - last_seg_len;
+                            if req < 0 || (is_v && req < p_pivot as i32 + r_min) || (!is_v && req != p_pivot as i32 + r_min) { continue; }
+                        }
+                    }
+                }
+
+                let mut all_match = true;
+                for i in 0..segments.len() {
+                    if i == pivot_idx { continue; }
+                    let r_min = rel_min_dists[i];
+                    let is_v = has_var_between[i];
+                    let t_min = (p_pivot as i32 + r_min) as u16;
+
+                    if let Some(next_positions) = segment_maps[i].get(id) {
+                        if r_min >= 0 {
+                            if !next_positions.iter().any(|&p_next| (is_v && p_next as i32 >= t_min as i32) || (!is_v && p_next as i32 == t_min as i32)) {
+                                all_match = false; break;
+                            }
+                        } else {
+                            if !next_positions.iter().any(|&p_next| (is_v && p_next as i32 <= t_min as i32) || (!is_v && p_next as i32 == t_min as i32)) {
+                                all_match = false; break;
+                            }
+                        }
+                    } else {
+                        all_match = false; break;
+                    }
+                }
+                if all_match { tf += 1; }
+            }
+
+            if tf > 0 {
+                let score = (tf as f32) * total_idf;
+                if heap.len() < limit {
+                    heap.push(ScoreEntry { doc_id: *id, score });
+                } else if let Some(min_entry) = heap.peek() {
+                    if score > min_entry.score {
+                        heap.pop();
+                        heap.push(ScoreEntry { doc_id: *id, score });
+                    }
+                }
+            }
+        }
+
+        let mut results: Vec<_> = heap.into_iter().map(|e| (e.doc_id, e.score)).collect();
+        results.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
+        Ok(results)
+    }
+}
+
+#[derive(PartialEq)]
+struct ScoreEntry {
+    doc_id: u64,
+    score: f32,
+}
+
+impl Eq for ScoreEntry {}
+
+impl Ord for ScoreEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.score.partial_cmp(&self.score).unwrap_or(Ordering::Equal)
+            .then_with(|| self.doc_id.cmp(&other.doc_id))
+    }
+}
+
+impl PartialOrd for ScoreEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 #[derive(Eq, PartialEq)]
@@ -715,7 +882,6 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, term
     let mut data_mmaps = Vec::new();
     let mut chunk_starts_data = Vec::new();
     let mut chunk_term_ptrs = vec![0usize; num_chunks];
-    let chunk_entry_size = 2 + 8; // pos(2) + offset(8)
 
     for i in 0..num_chunks {
         let op = chunk_dir.join(format!("{}_{}.offsets", ngram_name, i));
@@ -788,15 +954,13 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, term
 
         for entry in &current_entries {
             let chunk_idx = entry.chunk_idx;
-            let start = chunk_ptrs[chunk_idx] * chunk_entry_size;
+            let start = chunk_ptrs[chunk_idx] * 10;
 
             let (offset, length) = {
                 let mmap = offset_mmaps[chunk_idx].as_ref().unwrap();
                 let off = u64::from_le_bytes(mmap[start + 2..start + 10].try_into().unwrap());
-
-                // Length is next_offset - current_offset, or file_size - current_offset
-                let next_off = if (chunk_ptrs[chunk_idx] + 1) * chunk_entry_size < mmap.len() {
-                    let next_start = (chunk_ptrs[chunk_idx] + 1) * chunk_entry_size;
+                let next_off = if (chunk_ptrs[chunk_idx] + 1) * 10 < mmap.len() {
+                    let next_start = (chunk_ptrs[chunk_idx] + 1) * 10;
                     u64::from_le_bytes(mmap[next_start + 2..next_start + 10].try_into().unwrap())
                 } else {
                     data_mmaps[chunk_idx].as_ref().unwrap().len() as u64
@@ -816,11 +980,9 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, term
 
             chunk_ptrs[chunk_idx] += 1;
             let mmap_len = offset_mmaps[chunk_idx].as_ref().unwrap().len();
-            if chunk_ptrs[chunk_idx] * chunk_entry_size < mmap_len {
-                let s = chunk_ptrs[chunk_idx] * chunk_entry_size;
+            if chunk_ptrs[chunk_idx] * 10 < mmap_len {
+                let s = chunk_ptrs[chunk_idx] * 10;
                 let mmap = offset_mmaps[chunk_idx].as_ref().unwrap();
-
-                // Find correct term for next entry using chunk_starts_data
                 let term_ptr = chunk_term_ptrs[chunk_idx];
                 let mut next_term_ptr = term_ptr;
                 if term_ptr + 1 < chunk_starts_data[chunk_idx].len() {
@@ -850,14 +1012,10 @@ async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, term
             last_doc_id = doc_id;
         }
         let len = (data_buffer.len() - start_len) as u64;
-
-        // Final 10-byte offset format: pos(2) + offset(8)
         offset_buffer.extend_from_slice(&current_pos.to_le_bytes());
         offset_buffer.extend_from_slice(&current_offset.to_le_bytes());
-
         current_offset += len;
         entry_count += 1;
-
         if data_buffer.len() > 64 * 1024 * 1024 { final_data_file.write_all(&data_buffer).await?; data_buffer.clear(); }
         if offset_buffer.len() > 64 * 1024 * 1024 { final_offset_file.write_all(&offset_buffer).await?; offset_buffer.clear(); }
         if starts_buffer.len() > 8 * 1024 * 1024 { final_starts_file.write_all(&starts_buffer).await?; starts_buffer.clear(); }
@@ -915,7 +1073,7 @@ async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[St
     let chunk_dir = Path::new(root).join("chunks");
     let mut chunk_idx = 0;
     let mut global_doc_id = 0;
-    let chunk_size = 23; // Use 23 to match the current fourgram run
+    let chunk_size = 23;
 
     for file_chunk in files.chunks(chunk_size) {
         let data_path = chunk_dir.join(format!("{}_{}.data", ngram_name, chunk_idx));
@@ -939,8 +1097,6 @@ async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[St
             log_info!("Chunk {} covers doc_ids {} to {}.", chunk_idx, start_id, global_doc_id - 1);
             chunk_idx += 1;
             continue;
-        } else if exists {
-            log_info!("Chunk {} exists but is invalid (empty files). Re-indexing...", chunk_idx);
         }
 
         let mut map: HashMap<([u8; N], u16), Vec<u64>> = HashMap::new();
@@ -1029,6 +1185,7 @@ async fn main() -> Result<()> {
     println!("  index_local              - Index .gz files from metadata dir");
     println!("  index_gcs <bucket> [lim] - Index .gz files from a GCS bucket");
     println!("  search <query> [limit]   - Search the index (supports ^, $, ., *)");
+    println!("  rank <query> [limit]     - Search and rank by TF-IDF relevance");
     println!("  exit                     - Exit the program");
 
     while let Some(line) = stdin.next_line().await? {
@@ -1093,8 +1250,29 @@ async fn main() -> Result<()> {
                 }
                 Err(e) => println!("Indexer error (check index root): {}", e),
             }
+        } else if input.starts_with("rank ") {
+            let parts: Vec<&str> = input[5..].split_whitespace().collect();
+            if parts.is_empty() { continue; }
+            let query = parts[0];
+            let limit = parts.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(10);
+            
+            match WildcardSearcher::new(&root) {
+                Ok(ws) => {
+                    let start = std::time::Instant::now();
+                    match ws.search_ranked(query, limit) {
+                        Ok(matches) => {
+                            println!("Top {} matches in {:?}", matches.len(), start.elapsed());
+                            for (id, score) in matches {
+                                println!("  Doc ID: {}, Score: {:.4}", id, score);
+                            }
+                        }
+                        Err(e) => println!("Rank error: {}", e),
+                    }
+                }
+                Err(e) => println!("Indexer error: {}", e),
+            }
         } else {
-            println!("Unknown command. Commands: set_index_root, set_metadata_dir, index_local, index_gcs, search, exit");
+            println!("Unknown command. Commands: set_index_root, set_metadata_dir, index_local, index_gcs, search, rank, exit");
         }
     }
     Ok(())
