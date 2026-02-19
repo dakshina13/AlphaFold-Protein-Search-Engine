@@ -176,7 +176,7 @@ impl WildcardSearcher {
         let rarest_idx = sorted_indices[0]; if segment_data[rarest_idx].1 == 0 { return Ok(Vec::new()); }
 
         let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000);
-        let bitset_threshold = (num_docs / 100).max(500); 
+        let bitset_threshold = (num_docs / 100).max(500);
         let bitsets: DashMap<usize, Vec<AtomicU64>> = DashMap::new();
         sorted_indices.par_iter().skip(1).for_each(|&i| {
             if segment_data[i].1 > bitset_threshold && segment_data[i].1 < 10_000_000 {
@@ -194,36 +194,36 @@ impl WildcardSearcher {
         let (mut df, mut vf) = (0i32, false); for i in rarest_idx+1..segments.len() { df += segments[i-1].len() as i32 + min_gaps[i]; vf|=is_var_gap[i]; rel_min[i]=df; has_var[i]=vf; }
         let (mut db, mut vb) = (0i32, false); for i in (0..rarest_idx).rev() { db -= segments[i].len() as i32 + min_gaps[i+1]; vb|=is_var_gap[i+1]; rel_min[i]=db; has_var[i]=vb; }
 
-        let rare_map_cache: DashMap<usize, HashMap<u64, Vec<u16>>> = DashMap::new(); 
+        let rare_map_cache: DashMap<usize, HashMap<u64, Vec<u16>>> = DashMap::new();
         let m_count = AtomicUsize::new(0); let max_m = limit.unwrap_or(usize::MAX);
-        
+
         let verify = |id: u64, p_p: u16| -> bool {
             if m_count.load(AtomicOrdering::Relaxed) >= max_m { return false; }
             for entry in bitsets.iter() { let b = entry.value(); if (b[(id/64) as usize].load(AtomicOrdering::Relaxed) & (1<<(id%64))) == 0 { return false; } }
-            
+
             let t_len = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()));
-            if starts_with_anchor { 
-                let p_a = abs_min[rarest_idx]; 
-                let v_b = (0..=rarest_idx).any(|i| is_var_gap[i]); 
-                if (v_b && p_p < p_a as u16) || (!v_b && p_p != p_a as u16) { return false; } 
+            if starts_with_anchor {
+                let p_a = abs_min[rarest_idx];
+                let v_b = (0..=rarest_idx).any(|i| is_var_gap[i]);
+                if (v_b && p_p < p_a as u16) || (!v_b && p_p != p_a as u16) { return false; }
             }
-            
+
             let mut forced_last = None;
-            if ends_with_anchor { if let Some(tl) = t_len { 
+            if ends_with_anchor { if let Some(tl) = t_len {
                 let l_idx = segments.len()-1; let l_len = segments[l_idx].len() as i32; let r_m = rel_min[l_idx]; let is_v = has_var[l_idx];
                 let min_p_last = p_p as i32 + r_m;
                 if trailing_cv { if (tl as i32) < min_p_last + l_len + trailing_cg as i32 { return false; } }
                 else { let p_req = tl as i32 - trailing_cg as i32 - l_len; if p_req < min_p_last { return false; } if !is_v && p_req != min_p_last { return false; } forced_last = Some(p_req as u16); }
             }}
-            
-            for i in 0..segments.len() { if i == rarest_idx { continue; } 
+
+            for i in 0..segments.len() { if i == rarest_idx { continue; }
                 let s = &segments[i]; let r_m = rel_min[i]; let is_v = has_var[i]; let t_m = (p_p as i32 + r_m) as u16;
                 let mut found = false;
                 let p_req = if i == segments.len()-1 { forced_last } else { None };
-                
+
                 if let Some(pr) = p_req {
                     found = match s.len() { 1=>self.s1.contains_doc_id(s.as_bytes()[0..1].try_into().unwrap(), pr, id), 2=>self.s2.contains_doc_id(s.as_bytes()[0..2].try_into().unwrap(), pr, id), 3=>self.s3.contains_doc_id(s.as_bytes()[0..3].try_into().unwrap(), pr, id), _=>self.s4.contains_doc_id(s.as_bytes()[0..4].try_into().unwrap(), pr, id), }.unwrap_or(false);
-                } else if !is_v { 
+                } else if !is_v {
                     found = match s.len() { 1=>self.s1.contains_doc_id(s.as_bytes()[0..1].try_into().unwrap(), t_m, id), 2=>self.s2.contains_doc_id(s.as_bytes()[0..2].try_into().unwrap(), t_m, id), 3=>self.s3.contains_doc_id(s.as_bytes()[0..3].try_into().unwrap(), t_m, id), _=>self.s4.contains_doc_id(s.as_bytes()[0..4].try_into().unwrap(), t_m, id), }.unwrap_or(false);
                 } else {
                     let map_entry = rare_map_cache.entry(i).or_insert_with(|| {
@@ -246,7 +246,7 @@ impl WildcardSearcher {
                 if !found { return false; }
             } true
         };
-        
+
         let (tx, rx) = std::sync::mpsc::channel();
         segment_data[rarest_idx].0.par_iter().for_each_with(tx, |tx, &(p_p, sl)| {
             let mut c = Cursor::new(sl); let mut last = 0; while (c.position() as usize) < sl.len() {
@@ -271,7 +271,7 @@ impl WildcardSearcher {
         let mut sorted_indices: Vec<usize> = (0..segments.len()).collect(); sorted_indices.sort_by_key(|&i| segment_data[i].1);
         let rarest_idx = sorted_indices[0]; if segment_data[rarest_idx].1 == 0 { return Ok(Vec::new()); }
         let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000);
-        let bitset_threshold = (num_docs / 100).max(500); 
+        let bitset_threshold = (num_docs / 100).max(500);
         let bitsets: DashMap<usize, Vec<AtomicU64>> = DashMap::new();
         sorted_indices.par_iter().skip(1).for_each(|&i| {
             if segment_data[i].1 > bitset_threshold && segment_data[i].1 < 10_000_000 {
@@ -294,7 +294,7 @@ impl WildcardSearcher {
             let t_l = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()));
             if starts_with_anchor { let p_a = abs_min[rarest_idx]; let v_b = (0..=rarest_idx).any(|i| is_var_gap[i]); if (v_b && p_p < p_a as u16) || (!v_b && p_p != p_a as u16) { return 0; } }
             let mut forced_last = None;
-            if ends_with_anchor { if let Some(tl) = t_l { 
+            if ends_with_anchor { if let Some(tl) = t_l {
                 let l_idx = segments.len()-1; let l_len = segments[l_idx].len() as i32; let r_m = rel_min[l_idx]; let is_v = has_var[l_idx];
                 let min_p_last = p_p as i32 + r_m;
                 if trailing_cv { if (tl as i32) < min_p_last + l_len + trailing_cg as i32 { return 0; } }
