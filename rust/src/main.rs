@@ -457,7 +457,7 @@ fn list_gcs_objects(bucket: &str) -> Result<Vec<String>> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let mut root = "C:\\Users\\pkolt\\ed\\ttds\\projects\\ttdscw3\\rust\\index".to_string();
+    let mut root = "C:\Users\\Sh\OneDrive\Desktop\TTDS CW3\protein_data\new_index".to_string();
     let mut metadata_dir = "C:\\Users\\pkolt\\Downloads".to_string();
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 2 {
