@@ -8,8 +8,8 @@ index
 rust/index/**
 
 # rust
-rust/target/**
-rust/Cargo.lock
+**/rust/target/**
+**/rust/Cargo.lock
 
 # general
 .DS_Store

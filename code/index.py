@@ -5,7 +5,7 @@ from os import path
 from datetime import datetime, timedelta
 
 MAPS_DIR: str = "maps"
-MAX_PROTEINS: int = 200000000
+MAX_PROTEINS: int = 214683829
 METADATA_COLUMNS: dict = {
     "taxId": 0,
     "organismScientificName": 1,
@@ -44,6 +44,35 @@ def calculate_eta(start_time: datetime, current_progress: int, total_progress: i
     estimated_total_time = (elapsed_time / current_progress) * total_progress
     eta = estimated_total_time - elapsed_time
     return str(eta).split('.')[0]  # Return ETA as HH:MM:SS format, ignoring microseconds
+
+def translate_lengths_index_to_text(bin_file: str, output_file: str) -> None:
+    with open(bin_file, "rb") as f:
+        data = f.read()
+    
+    min_length = int.from_bytes(data[0:2], byteorder='little')
+    max_length = int.from_bytes(data[2:4], byteorder='little')
+    num_lengths = max_length - min_length + 1
+    length_counts = [int.from_bytes(data[4+i*4:8+i*4], byteorder='little') for i in range(num_lengths)]
+    protein_ids = [int.from_bytes(data[4+num_lengths*4+i*4:8+num_lengths*4+i*4], byteorder='little') for i in range(sum(length_counts))]
+
+    with open(output_file, "w") as f:
+        f.write(f"min_length: {min_length}\n")
+        f.write(f"max_length: {max_length}\n")
+        f.write("length,count\n")
+        for i, count in enumerate(length_counts):
+            print_progress_bar(i, len(length_counts), length=50)
+            f.write(f"{min_length + i},{count}\n")
+        f.write("protein_id,length\n")
+        length = min_length
+        i = 0
+        for protein_id in protein_ids:
+            print_progress_bar(length, max_length, length=50)
+            if i >= length_counts[length - min_length]:
+                length += 1
+                i = 0
+            f.write(f"{protein_id},{length}\n")
+            i += 1
+
 
 
 def create_maps_from_bucket(bucket_name: str, num_files: int = 450, output_dir: str = MAPS_DIR, output_binary: bool = True) -> None:
@@ -199,6 +228,7 @@ def load_taxid_info_from_bin_file(bin_file: str, taxid: int) -> tuple[int, int, 
 
     return None
 
+
 def filter_results_by_taxid(results: list, taxid_map_file: str, taxid: int) -> list:
     """Filters search results based on taxid using the taxid map file. Assumes results are a sorted list of protein IDs in ascending order."""
 
@@ -249,30 +279,6 @@ def filter_results_by_species_name(results: list, name_to_taxid_file: str, speci
         taxid = row.strip().split(",")[-1]
         return filter_results_by_taxid(results, taxid_map_file, int(taxid))
 
-    taxid = None
-    with open(name_to_taxid_file, 'r') as f:
-        lines = f.readlines()[1:]  # Skip header
-
-        # binary search
-        left, right = 0, len(lines) - 1
-        while left <= right:
-            mid = (left + right) // 2
-            mid_species_name, mid_taxid = lines[mid].split(",")
-            print(f"Comparing '{mid_species_name}' to '{species_name}': {mid_species_name == species_name}")  # Debug print
-
-            if mid_species_name == species_name:
-                print(f"Found species '{species_name}' with taxid {mid_taxid.strip()}.")
-                return filter_results_by_taxid(results, taxid_map_file, int(mid_taxid))
-            elif mid_species_name < species_name:
-                left = mid + 1
-            else:
-                right = mid - 1
-
-    if taxid is None:
-        return []
-
-    return filter_results_by_taxid(results, taxid_map_file, int(taxid))
-
 
 def show_results(results: list, max_results: int = 10) -> None:
     if results is None:
@@ -280,6 +286,7 @@ def show_results(results: list, max_results: int = 10) -> None:
         return
     print(f"Showing {min(len(results), max_results)} of {len(results)} results:")
     print(results[:max_results])
+
 
 def find_row_in_sorted_csv(file_path: str, target: str) -> str | None:
     """
@@ -345,6 +352,13 @@ def generate_random_search_results(num_results: int, max_protein_id: int) -> lis
     return sorted(random.sample(range(max_protein_id), num_results))
 
 
+def get_length(prot_id):
+    with open("maps/index_450-lengths.bin", "rb") as fs:
+        fs.seek(2*prot_id)
+        print(int.from_bytes(fs.read(2), byteorder="little"))
+
+
+
 if __name__ == "__main__":
     import timeit
 
@@ -354,6 +368,10 @@ if __name__ == "__main__":
     #elapsed = timer.timeit(1)
     #print(f'Time taken for index generation of EntryID: {elapsed:.6f} seconds, averaging {elapsed/FILES_TO_SCAN:.6f} seconds per file.')
     #print(f"Predicted time for full dataset (450 files): {elapsed/FILES_TO_SCAN*450:.2f} seconds ({(elapsed/FILES_TO_SCAN*450)/3600:.2f} hours).")
+
+    #create_lengths_index_from_file(path.join(MAPS_DIR, "index_450-lengths.bin"), path.join(MAPS_DIR, "lengths.bin"))
+    #translate_lengths_index_to_text(path.join(MAPS_DIR, "lengths.bin"), path.join(MAPS_DIR, "lengths.txt"))
+    #exit(0)
 
     random_result = generate_random_search_results(200000, 200000000)
     random_result = list(range(100000000, 200000000))
@@ -365,6 +383,114 @@ if __name__ == "__main__":
     print(f'Time taken to filter {len(random_result)} results by species name: {elapsed*1000000:.6f} microseconds.')
 
 
-    timer = timeit.Timer(lambda: show_results(filter_results_by_taxid(random_result, path.join(MAPS_DIR, "map_taxid.bin"), 343)))
+    timer = timeit.Timer(lambda: show_results(filter_results_by_taxid(random_result, path.join(MAPS_DIR, "map_taxid.bin"), 1045216)))
     elapsed = timer.timeit(1)
     print(f'Time taken to filter {len(random_result)} results by taxid: {elapsed*1000000:.6f} microseconds.')
+
+
+# This is very slow. Use Rust version instead.
+"""
+def create_lengths_index_from_file(input_file: str, output_file: str) -> None:
+    # input file structure: sequence of <uint16> lengths in ascending order of protein ID
+
+    # output file structure: 2 bytes per protein ID for length, sorted by protein ID in ascending order. 
+    # output file structure:
+    # <uint16> min length
+    # <uint16> max length
+    # sequence of <uint32> for count of each length in ascending order of length
+    # sequence of <uint32> for protein IDs in order of length
+
+    print(f"Creating lengths index from file {input_file} and saving to {output_file}...")
+    with open(input_file, "rb") as f:
+        data = f.read()
+    num_proteins = len(data) // 2
+    lengths = [int.from_bytes(data[i*2:(i+1)*2], byteorder='little') for i in range(num_proteins)]
+    print(f"Read lengths for {num_proteins} proteins. Processing...")
+    sorted_proteins = sorted(enumerate(lengths), key=lambda x: x[1])  # Sort by length
+    print("Sorting complete.")
+    min_length = sorted_proteins[0][1]
+    max_length = sorted_proteins[-1][1]
+    length_counts = [0] * (max_length - min_length + 1)
+
+    print("Counting lengths...")
+    for length in lengths:
+        length_counts[length - min_length] += 1
+
+    print("Writing binary index file...")
+    with open(output_file, "wb") as f:
+        f.write(min_length.to_bytes(2, byteorder='little'))
+        f.write(max_length.to_bytes(2, byteorder='little'))
+        for count in length_counts:
+            f.write(count.to_bytes(4, byteorder='little'))
+        for protein_id, length in sorted_proteins:
+            f.write(protein_id.to_bytes(4, byteorder='little'))
+"""
+
+
+# Slower implementation attempts
+"""
+def filter_results_by_length_2(results: list, query_min_length: int, query_max_length: int, lengths_bin_file: str) -> list:
+    protein_ids: set = set(results)
+    with open(lengths_bin_file, "rb") as f:
+        file_min_length = int.from_bytes(f.read(2), byteorder='little')
+        print("min length =", file_min_length)
+        file_max_length = int.from_bytes(f.read(2), byteorder='little')
+        print("max length =", file_max_length)
+
+        min_length = max(file_min_length, query_min_length)
+        max_length = min(file_max_length, query_max_length)
+
+        offset = min_length - file_min_length
+        print("offset =", offset)
+
+        file_num_lengths = file_max_length - file_min_length + 1
+        length_counts = [int.from_bytes(f.read(4), byteorder='little') for i in range(file_num_lengths)]
+
+        offset2 = sum(length_counts[:offset])
+        print("Skip", offset2)
+
+        print(length_counts[offset:offset+10])
+        ammount = sum(length_counts[offset:max_length])
+
+        print(f"{ammount} candidates found")
+
+        f.seek(4+file_num_lengths*4+offset2*4)
+        protein_ids.intersection_update([int.from_bytes(f.read(4), byteorder="little") for _ in range(ammount)])
+
+    protein_ids = list(protein_ids)
+    protein_ids.sort()
+    return protein_ids
+
+
+def filter_results_by_length_3(results: list, min_length: int, max_length: int, lengths_bin_file: str) -> list:
+    # file structure: 2 bytes per protein ID for length, sorted by protein ID in ascending order. So we can read the file and create a mapping of protein ID to length, then filter results based on that.
+
+    
+    filtered_results = []
+    with open(lengths_bin_file, "rb") as f:
+        for protein_id in results:
+            offset = protein_id * 2
+            f.seek(offset)
+            length = int.from_bytes(f.read(2), byteorder='little')
+            if min_length <= length <= max_length:
+                filtered_results.append(protein_id)
+
+    return filtered_results
+"""
+
+'''
+def filter_results_by_length(results: list, min_length: int, max_length: int, lengths_bin_file: str) -> list:
+    # file structure: 2 bytes per protein ID for length, sorted by protein ID in ascending order. So we can read the file and create a mapping of protein ID to length, then filter results based on that.
+    with open(lengths_bin_file, "rb") as f:
+        data = f.read()
+    num_proteins = len(data) // 2
+    
+    filtered_results = []
+    for protein_id in results:
+        offset = protein_id * 2
+        length = int.from_bytes(data[offset:offset+2], byteorder='little')
+        if min_length <= length <= max_length:
+            filtered_results.append(protein_id)
+
+    return filtered_results
+'''
