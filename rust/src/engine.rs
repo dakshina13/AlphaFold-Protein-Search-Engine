@@ -13,8 +13,7 @@ use std::fs::File as StdFile;
 use std::collections::BinaryHeap;
 use std::cmp::Ordering;
 use rayon::prelude::*;
-use dashmap::DashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use serde::Deserialize;
 
 #[macro_export]
@@ -30,6 +29,22 @@ pub struct GcsListResponse { pub items: Vec<GcsItem> }
 #[derive(Deserialize)]
 pub struct GcsItem { pub name: String, #[serde(rename = "mediaLink")] pub media_link: String }
 
+pub struct TermPositions {
+    pub offsets: Vec<u32>,
+    pub data: Vec<u16>,
+}
+
+impl TermPositions {
+    #[inline]
+    pub fn get_for_doc(&self, doc_id: u64) -> &[u16] {
+        let d = doc_id as usize;
+        if d >= self.offsets.len() - 1 { return &[]; }
+        let start = self.offsets[d] as usize;
+        let end = self.offsets[d + 1] as usize;
+        &self.data[start..end]
+    }
+}
+
 pub struct NgramSearcher<const N: usize> { data_mmap: Mmap, offset_mmap: Mmap, starts_mmap: Mmap }
 
 impl<const N: usize> NgramSearcher<N> {
@@ -39,6 +54,38 @@ impl<const N: usize> NgramSearcher<N> {
         let offset_mmap = unsafe { Mmap::map(&StdFile::open(root.join(format!("{}.offsets", ngram_name)))?)? };
         let starts_mmap = unsafe { Mmap::map(&StdFile::open(root.join(format!("{}.starts", ngram_name)))?)? };
         Ok(Self { data_mmap, offset_mmap, starts_mmap })
+    }
+
+    pub fn get_term_positions(&self, target_term: [u8; N], num_docs: usize) -> Result<TermPositions> {
+        let slices = self.get_term_postings_slices(target_term)?;
+        let mut counts = vec![0u32; num_docs];
+        for (_, slice) in &slices {
+            let mut c = Cursor::new(slice); let mut last = 0;
+            while (c.position() as usize) < slice.len() {
+                if let Ok(d) = c.read_u64_varint() { last += d; if (last as usize) < num_docs { counts[last as usize] += 1; } } else { break; }
+            }
+        }
+        let mut offsets = Vec::with_capacity(num_docs + 1);
+        let mut total = 0u32;
+        for c in counts { offsets.push(total); total += c; }
+        offsets.push(total);
+
+        let mut data = vec![0u16; total as usize];
+        let mut current_pos_in_doc = vec![0u32; num_docs];
+        for (pos, slice) in slices {
+            let mut c = Cursor::new(slice); let mut last = 0;
+            while (c.position() as usize) < slice.len() {
+                if let Ok(d) = c.read_u64_varint() {
+                    last += d;
+                    if (last as usize) < num_docs {
+                        let idx = (offsets[last as usize] + current_pos_in_doc[last as usize]) as usize;
+                        data[idx] = pos;
+                        current_pos_in_doc[last as usize] += 1;
+                    }
+                } else { break; }
+            }
+        }
+        Ok(TermPositions { offsets, data })
     }
 
     pub fn get_term_count(&self, target_term: [u8; N]) -> usize {
@@ -56,35 +103,6 @@ impl<const N: usize> NgramSearcher<N> {
             }
         }
         0
-    }
-
-    pub fn get_postings_slice(&self, target_term: [u8; N], target_pos: u16) -> Result<Option<&[u8]>> {
-        let starts = &self.starts_mmap; let es = N + 8; let num = starts.len() / es;
-        let mut low = 0; let mut high = num; let mut term_idx = None;
-        while low < high {
-            let mid = low + (high - low) / 2;
-            match starts[mid*es..mid*es+N].cmp(&target_term) {
-                Ordering::Equal => { term_idx = Some(mid); break; }
-                Ordering::Less => low = mid + 1, Ordering::Greater => high = mid,
-            }
-        }
-        if let Some(idx) = term_idx {
-            let mut s = u64::from_le_bytes(starts[idx*es+N..idx*es+N+8].try_into().unwrap()) as usize;
-            let mut e = if idx+1 < num { u64::from_le_bytes(starts[(idx+1)*es+N..(idx+1)*es+N+8].try_into().unwrap()) as usize } else { self.offset_mmap.len()/10 };
-            while s < e {
-                let mid = s + (e - s) / 2;
-                let p = u16::from_le_bytes(self.offset_mmap[mid*10..mid*10+2].try_into().unwrap());
-                match p.cmp(&target_pos) {
-                    Ordering::Equal => {
-                        let off = u64::from_le_bytes(self.offset_mmap[mid*10+2..mid*10+10].try_into().unwrap());
-                        let n_off = if mid+1 < self.offset_mmap.len()/10 { u64::from_le_bytes(self.offset_mmap[(mid+1)*10+2..(mid+1)*10+10].try_into().unwrap()) } else { self.data_mmap.len() as u64 };
-                        return Ok(Some(&self.data_mmap[off as usize..n_off as usize]));
-                    }
-                    Ordering::Less => s = mid + 1, Ordering::Greater => e = mid,
-                }
-            }
-        }
-        Ok(None)
     }
 
     pub fn get_term_postings_slices(&self, target_term: [u8; N]) -> Result<Vec<(u16, &[u8])>> {
@@ -109,28 +127,6 @@ impl<const N: usize> NgramSearcher<N> {
             }
         }
         Ok(res)
-    }
-
-    pub fn search_anywhere(&self, target_term: [u8; N]) -> Result<HashMap<u64, Vec<u16>>> {
-        let slices = self.get_term_postings_slices(target_term)?;
-        let mut results: HashMap<u64, Vec<u16>> = HashMap::new();
-        for (pos, slice) in slices {
-            let mut c = Cursor::new(slice); let mut last = 0;
-            while (c.position() as usize) < slice.len() {
-                if let Ok(d) = c.read_u64_varint() { last += d; results.entry(last).or_default().push(pos); } else { break; }
-            }
-        }
-        Ok(results)
-    }
-
-    pub fn contains_doc_id(&self, target_term: [u8; N], target_pos: u16, doc_id: u64) -> Result<bool> {
-        if let Some(slice) = self.get_postings_slice(target_term, target_pos)? {
-            let mut c = Cursor::new(slice); let mut last = 0;
-            while (c.position() as usize) < slice.len() {
-                if let Ok(d) = c.read_u64_varint() { last += d; if last == doc_id { return Ok(true); } if last > doc_id { break; } } else { break; }
-            }
-        }
-        Ok(false)
     }
 }
 
@@ -161,6 +157,23 @@ impl WildcardSearcher {
         (segments, min_gaps, is_var_gap, cg as usize, cv)
     }
 
+    fn check_match(idx: usize, current_p: i32, segments: &[String], pos_lists: &[&[u16]], min_gaps: &[i32], is_var_gap: &[bool]) -> bool {
+        if idx == segments.len() { return true; }
+        let min_p = (current_p + min_gaps[idx]).max(0) as u16;
+        let pos_list = pos_lists[idx];
+        let start_idx = match pos_list.binary_search(&min_p) { Ok(x) => x, Err(x) => x };
+        if is_var_gap[idx] {
+            for &p in &pos_list[start_idx..] {
+                if Self::check_match(idx + 1, p as i32 + segments[idx].len() as i32, segments, pos_lists, min_gaps, is_var_gap) { return true; }
+            }
+        } else {
+            if start_idx < pos_list.len() && pos_list[start_idx] == min_p {
+                return Self::check_match(idx + 1, min_p as i32 + segments[idx].len() as i32, segments, pos_lists, min_gaps, is_var_gap);
+            }
+        }
+        false
+    }
+
     pub fn search(&self, query: &str, limit: Option<usize>) -> Result<Vec<u64>> {
         let mut q = query.trim();
         let starts_with_anchor = q.starts_with('^'); if starts_with_anchor { q = &q[1..]; }
@@ -168,160 +181,153 @@ impl WildcardSearcher {
         let (segments, min_gaps, is_var_gap, trailing_cg, trailing_cv) = Self::parse_to_segments(q);
         if segments.is_empty() { return Ok(Vec::new()); }
 
-        let mut segment_data = Vec::new();
-        for s in &segments {
-            let slices = match s.len() { 1=>self.s1.get_term_postings_slices(s.as_bytes()[0..1].try_into().unwrap()), 2=>self.s2.get_term_postings_slices(s.as_bytes()[0..2].try_into().unwrap()), 3=>self.s3.get_term_postings_slices(s.as_bytes()[0..3].try_into().unwrap()), _=>self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap()), }?;
-            let count = slices.iter().map(|(_, sl)| sl.len()).sum::<usize>(); segment_data.push((slices, count));
-        }
-        let mut sorted_indices: Vec<usize> = (0..segments.len()).collect(); sorted_indices.sort_by_key(|&i| segment_data[i].1);
-        let rarest_idx = sorted_indices[0]; if segment_data[rarest_idx].1 == 0 { return Ok(Vec::new()); }
-
         let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000);
-        let bitset_threshold = (num_docs / 100).max(500);
-        let bitsets: DashMap<usize, Vec<AtomicU64>> = DashMap::new();
-        sorted_indices.par_iter().skip(1).for_each(|&i| {
-            if segment_data[i].1 > bitset_threshold && segment_data[i].1 < 10_000_000 {
-                let bits: Vec<AtomicU64> = (0..(num_docs+63)/64).map(|_| AtomicU64::new(0)).collect();
-                segment_data[i].0.par_iter().for_each(|(_, sl)| {
-                    let mut c = Cursor::new(sl); let mut last = 0; while (c.position() as usize) < sl.len() { if let Ok(d) = c.read_u64_varint() { last+=d; bits[(last/64) as usize].fetch_or(1<<(last%64), AtomicOrdering::Relaxed); } else { break; } }
-                });
-                bitsets.insert(i, bits);
+        let segment_positions: Vec<TermPositions> = segments.par_iter().map(|s| {
+            match s.len() {
+                1 => self.s1.get_term_positions(s.as_bytes()[0..1].try_into().unwrap(), num_docs),
+                2 => self.s2.get_term_positions(s.as_bytes()[0..2].try_into().unwrap(), num_docs),
+                3 => self.s3.get_term_positions(s.as_bytes()[0..3].try_into().unwrap(), num_docs),
+                _ => self.s4.get_term_positions(s.as_bytes()[0..4].try_into().unwrap(), num_docs),
             }
-        });
+        }).collect::<Result<Vec<_>>>()?;
 
-        let mut abs_min = vec![0i32; segments.len()]; let mut d_acc = 0i32;
-        for i in 0..segments.len() { d_acc += min_gaps[i]; abs_min[i] = d_acc; d_acc += segments[i].len() as i32; }
-        let mut rel_min = vec![0i32; segments.len()]; let mut has_var = vec![false; segments.len()];
-        let (mut df, mut vf) = (0i32, false); for i in rarest_idx+1..segments.len() { df += segments[i-1].len() as i32 + min_gaps[i]; vf|=is_var_gap[i]; rel_min[i]=df; has_var[i]=vf; }
-        let (mut db, mut vb) = (0i32, false); for i in (0..rarest_idx).rev() { db -= segments[i].len() as i32 + min_gaps[i+1]; vb|=is_var_gap[i+1]; rel_min[i]=db; has_var[i]=vb; }
+        let mut counts = vec![0usize; segments.len()];
+        for i in 0..segments.len() { counts[i] = segment_positions[i].data.len(); }
+        let mut sorted_indices: Vec<usize> = (0..segments.len()).collect(); sorted_indices.sort_by_key(|&i| counts[i]);
+        let rarest_idx = sorted_indices[0]; if counts[rarest_idx] == 0 { return Ok(Vec::new()); }
 
-        let rare_map_cache: DashMap<usize, HashMap<u64, Vec<u16>>> = DashMap::new();
         let m_count = AtomicUsize::new(0); let max_m = limit.unwrap_or(usize::MAX);
+        let (tx, rx) = std::sync::mpsc::channel();
 
-        let verify = |id: u64, p_p: u16| -> bool {
-            if m_count.load(AtomicOrdering::Relaxed) >= max_m { return false; }
-            for entry in bitsets.iter() { let b = entry.value(); if (b[(id/64) as usize].load(AtomicOrdering::Relaxed) & (1<<(id%64))) == 0 { return false; } }
+        let num_threads = rayon::current_num_threads();
+        let chunk_size = (num_docs + num_threads - 1) / num_threads;
 
-            let t_len = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()));
-            if starts_with_anchor {
-                let p_a = abs_min[rarest_idx];
-                let v_b = (0..=rarest_idx).any(|i| is_var_gap[i]);
-                if (v_b && p_p < p_a as u16) || (!v_b && p_p != p_a as u16) { return false; }
-            }
+        (0..num_threads).into_par_iter().for_each_with(tx, |tx, thread_idx| {
+            let start_doc = thread_idx * chunk_size;
+            let end_doc = ((thread_idx + 1) * chunk_size).min(num_docs);
 
-            let mut forced_last = None;
-            if ends_with_anchor { if let Some(tl) = t_len {
-                let l_idx = segments.len()-1; let l_len = segments[l_idx].len() as i32; let r_m = rel_min[l_idx]; let is_v = has_var[l_idx];
-                let min_p_last = p_p as i32 + r_m;
-                if trailing_cv { if (tl as i32) < min_p_last + l_len + trailing_cg as i32 { return false; } }
-                else { let p_req = tl as i32 - trailing_cg as i32 - l_len; if p_req < min_p_last { return false; } if !is_v && p_req != min_p_last { return false; } forced_last = Some(p_req as u16); }
-            }}
+            for doc_id in start_doc..end_doc {
+                if m_count.load(AtomicOrdering::Relaxed) >= max_m { break; }
 
-            for i in 0..segments.len() { if i == rarest_idx { continue; }
-                let s = &segments[i]; let r_m = rel_min[i]; let is_v = has_var[i]; let t_m = (p_p as i32 + r_m) as u16;
-                let mut found = false;
-                let p_req = if i == segments.len()-1 { forced_last } else { None };
+                let id = doc_id as u64;
+                let mut pos_lists = Vec::with_capacity(segments.len());
+                let mut possible = true;
+                for i in 0..segments.len() {
+                    let pl = segment_positions[i].get_for_doc(id);
+                    if pl.is_empty() { possible = false; break; }
+                    pos_lists.push(pl);
+                }
+                if !possible { continue; }
 
-                if let Some(pr) = p_req {
-                    found = match s.len() { 1=>self.s1.contains_doc_id(s.as_bytes()[0..1].try_into().unwrap(), pr, id), 2=>self.s2.contains_doc_id(s.as_bytes()[0..2].try_into().unwrap(), pr, id), 3=>self.s3.contains_doc_id(s.as_bytes()[0..3].try_into().unwrap(), pr, id), _=>self.s4.contains_doc_id(s.as_bytes()[0..4].try_into().unwrap(), pr, id), }.unwrap_or(false);
-                } else if !is_v {
-                    found = match s.len() { 1=>self.s1.contains_doc_id(s.as_bytes()[0..1].try_into().unwrap(), t_m, id), 2=>self.s2.contains_doc_id(s.as_bytes()[0..2].try_into().unwrap(), t_m, id), 3=>self.s3.contains_doc_id(s.as_bytes()[0..3].try_into().unwrap(), t_m, id), _=>self.s4.contains_doc_id(s.as_bytes()[0..4].try_into().unwrap(), t_m, id), }.unwrap_or(false);
-                } else {
-                    let map_entry = rare_map_cache.entry(i).or_insert_with(|| {
-                        if segment_data[i].1 < 100_000 {
-                            match s.len() { 1=>self.s1.search_anywhere(s.as_bytes()[0..1].try_into().unwrap()), 2=>self.s2.search_anywhere(s.as_bytes()[0..2].try_into().unwrap()), 3=>self.s3.search_anywhere(s.as_bytes()[0..3].try_into().unwrap()), _=>self.s4.search_anywhere(s.as_bytes()[0..4].try_into().unwrap()), }.unwrap_or_default()
-                        } else { HashMap::new() }
-                    });
-                    if !map_entry.is_empty() {
-                        if let Some(pl) = map_entry.get(&id) { if r_m > 0 { found = pl.iter().any(|&p| p >= t_m); } else { found = pl.iter().any(|&p| p <= t_m); } }
+                if starts_with_anchor {
+                    if !is_var_gap[0] {
+                        if pos_lists[0].binary_search(&(min_gaps[0] as u16)).is_err() { continue; }
                     } else {
-                        for &(p, sl) in &segment_data[i].0 {
-                            if (r_m > 0 && p >= t_m) || (r_m < 0 && p <= t_m) {
-                                let mut c = Cursor::new(sl); let mut last = 0;
-                                while (c.position() as usize) < sl.len() { if let Ok(d) = c.read_u64_varint() { last += d; if last == id { found = true; break; } if last > id { break; } } else { break; } }
-                            }
-                            if found { break; }
-                        }
+                        if *pos_lists[0].first().unwrap() < min_gaps[0] as u16 { continue; }
                     }
                 }
-                if !found { return false; }
-            } true
-        };
 
-        let (tx, rx) = std::sync::mpsc::channel();
-        segment_data[rarest_idx].0.par_iter().for_each_with(tx, |tx, &(p_p, sl)| {
-            let mut c = Cursor::new(sl); let mut last = 0; while (c.position() as usize) < sl.len() {
-                if m_count.load(AtomicOrdering::Relaxed) >= max_m { break; }
-                if let Ok(d) = c.read_u64_varint() { last += d; if verify(last, p_p) { if m_count.fetch_add(1, AtomicOrdering::Relaxed) < max_m { let _ = tx.send(last); } else { break; } } } else { break; }
+                if Self::check_match(0, - (segments[0].len() as i32) - (min_gaps[0]), &segments, &pos_lists, &min_gaps, &is_var_gap) {
+                    if ends_with_anchor {
+                        if let Some(ref l_mmap) = self.lengths {
+                            let tl = u16::from_le_bytes(l_mmap[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap());
+                            let mut found_end = false;
+                            for &p_last in *pos_lists.last().unwrap() {
+                                let last_end = p_last + segments.last().unwrap().len() as u16;
+                                if trailing_cv { if tl >= last_end + trailing_cg as u16 { found_end = true; break; } }
+                                else { if tl == last_end + trailing_cg as u16 { found_end = true; break; } }
+                            }
+                            if !found_end { continue; }
+                        }
+                    }
+                    if m_count.fetch_add(1, AtomicOrdering::Relaxed) < max_m { let _ = tx.send(id); }
+                }
             }
         });
-        let mut res = Vec::new(); while let Ok(id) = rx.try_recv() { res.push(id); } res.sort_unstable(); res.dedup(); if let Some(l) = limit { res.truncate(l); } Ok(res)
+
+        let mut res = Vec::new(); while let Ok(id) = rx.try_recv() { res.push(id); }
+        res.sort_unstable(); res.dedup(); if let Some(l) = limit { res.truncate(l); } Ok(res)
     }
 
     pub fn search_ranked(&self, query: &str, limit: usize) -> Result<Vec<(u64, f32)>> {
-        let mut q = query.trim();
-        let starts_with_anchor = q.starts_with('^'); if starts_with_anchor { q = &q[1..]; }
-        let ends_with_anchor = q.ends_with('$'); if ends_with_anchor { q = &q[..q.len()-1]; }
-        let (segments, min_gaps, is_var_gap, trailing_cg, trailing_cv) = Self::parse_to_segments(q);
-        if segments.is_empty() { return Ok(Vec::new()); }
-        let mut segment_data = Vec::new();
+        let matches = self.search(query, Some(1000000))?;
+        let (segments, _, _, _, _) = Self::parse_to_segments(query);
+        let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000) as f32;
+        let mut total_idf = 0.0;
         for s in &segments {
-            let slices = match s.len() { 1=>self.s1.get_term_postings_slices(s.as_bytes()[0..1].try_into().unwrap()), 2=>self.s2.get_term_postings_slices(s.as_bytes()[0..2].try_into().unwrap()), 3=>self.s3.get_term_postings_slices(s.as_bytes()[0..3].try_into().unwrap()), _=>self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap()), }?;
-            let count = slices.iter().map(|(_, sl)| sl.len()).sum::<usize>(); segment_data.push((slices, count));
+            let count = match s.len() {
+                1 => self.s1.get_term_count(s.as_bytes()[0..1].try_into().unwrap()),
+                2 => self.s2.get_term_count(s.as_bytes()[0..2].try_into().unwrap()),
+                3 => self.s3.get_term_count(s.as_bytes()[0..3].try_into().unwrap()),
+                _ => self.s4.get_term_count(s.as_bytes()[0..4].try_into().unwrap()),
+            };
+            total_idf += (num_docs / (count as f32 + 1.0)).ln();
         }
-        let mut sorted_indices: Vec<usize> = (0..segments.len()).collect(); sorted_indices.sort_by_key(|&i| segment_data[i].1);
-        let rarest_idx = sorted_indices[0]; if segment_data[rarest_idx].1 == 0 { return Ok(Vec::new()); }
-        let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000);
-        let bitset_threshold = (num_docs / 100).max(500);
-        let bitsets: DashMap<usize, Vec<AtomicU64>> = DashMap::new();
-        sorted_indices.par_iter().skip(1).for_each(|&i| {
-            if segment_data[i].1 > bitset_threshold && segment_data[i].1 < 10_000_000 {
-                let bits: Vec<AtomicU64> = (0..(num_docs+63)/64).map(|_| AtomicU64::new(0)).collect();
-                segment_data[i].0.par_iter().for_each(|(_, sl)| {
-                    let mut c = Cursor::new(sl); let mut last = 0; while (c.position() as usize) < sl.len() { if let Ok(d) = c.read_u64_varint() { last+=d; bits[(last/64) as usize].fetch_or(1<<(last%64), AtomicOrdering::Relaxed); } else { break; } }
-                });
-                bitsets.insert(i, bits);
-            }
-        });
-        let mut abs_min = vec![0i32; segments.len()]; let mut d_acc = 0i32;
-        for i in 0..segments.len() { d_acc += min_gaps[i]; abs_min[i] = d_acc; d_acc += segments[i].len() as i32; }
-        let mut rel_min = vec![0i32; segments.len()]; let mut has_var = vec![false; segments.len()];
-        let (mut df, mut vf) = (0i32, false); for i in rarest_idx+1..segments.len() { df += segments[i-1].len() as i32 + min_gaps[i]; vf|=is_var_gap[i]; rel_min[i]=df; has_var[i]=vf; }
-        let (mut db, mut vb) = (0i32, false); for i in (0..rarest_idx).rev() { db -= segments[i].len() as i32 + min_gaps[i+1]; vb|=is_var_gap[i+1]; rel_min[i]=db; has_var[i]=vb; }
-        let n = num_docs as f32; let mut total_idf = 0.0; for i in 0..segments.len() { total_idf += (n / (segment_data[i].1 as f32 + 1.0)).ln(); }
-        let rare_map_cache: DashMap<usize, HashMap<u64, Vec<u16>>> = DashMap::new();
-        let count_tf = |id: u64, p_p: u16| -> usize {
-            for entry in bitsets.iter() { let b = entry.value(); if (b[(id/64) as usize].load(AtomicOrdering::Relaxed) & (1<<(id%64))) == 0 { return 0; } }
-            let t_l = self.lengths.as_ref().map(|m| u16::from_le_bytes(m[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()));
-            if starts_with_anchor { let p_a = abs_min[rarest_idx]; let v_b = (0..=rarest_idx).any(|i| is_var_gap[i]); if (v_b && p_p < p_a as u16) || (!v_b && p_p != p_a as u16) { return 0; } }
-            let mut forced_last = None;
-            if ends_with_anchor { if let Some(tl) = t_l {
-                let l_idx = segments.len()-1; let l_len = segments[l_idx].len() as i32; let r_m = rel_min[l_idx]; let is_v = has_var[l_idx];
-                let min_p_last = p_p as i32 + r_m;
-                if trailing_cv { if (tl as i32) < min_p_last + l_len + trailing_cg as i32 { return 0; } }
-                else { let p_req = tl as i32 - trailing_cg as i32 - l_len; if p_req < min_p_last { return 0; } if !is_v && p_req != min_p_last { return 0; } forced_last = Some(p_req as u16); }
-            }}
-            for i in 0..segments.len() { if i == rarest_idx { continue; } let s = &segments[i]; let r_m = rel_min[i]; let is_v = has_var[i]; let t_m = (p_p as i32 + r_m) as u16;
-                let mut found = false; let p_req = if i == segments.len()-1 { forced_last } else { None };
-                if let Some(pr) = p_req { found = match s.len() { 1=>self.s1.contains_doc_id(s.as_bytes()[0..1].try_into().unwrap(), pr, id), 2=>self.s2.contains_doc_id(s.as_bytes()[0..2].try_into().unwrap(), pr, id), 3=>self.s3.contains_doc_id(s.as_bytes()[0..3].try_into().unwrap(), pr, id), _=>self.s4.contains_doc_id(s.as_bytes()[0..4].try_into().unwrap(), pr, id), }.unwrap_or(false); }
-                else if !is_v { found = match s.len() { 1=>self.s1.contains_doc_id(s.as_bytes()[0..1].try_into().unwrap(), t_m, id), 2=>self.s2.contains_doc_id(s.as_bytes()[0..2].try_into().unwrap(), t_m, id), 3=>self.s3.contains_doc_id(s.as_bytes()[0..3].try_into().unwrap(), t_m, id), _=>self.s4.contains_doc_id(s.as_bytes()[0..4].try_into().unwrap(), t_m, id), }.unwrap_or(false); }
-                else {
-                    let map_e = rare_map_cache.entry(i).or_insert_with(|| { if segment_data[i].1 < 100_000 { match s.len() { 1=>self.s1.search_anywhere(s.as_bytes()[0..1].try_into().unwrap()), 2=>self.s2.search_anywhere(s.as_bytes()[0..2].try_into().unwrap()), 3=>self.s3.search_anywhere(s.as_bytes()[0..3].try_into().unwrap()), _=>self.s4.search_anywhere(s.as_bytes()[0..4].try_into().unwrap()), }.unwrap_or_default() } else { HashMap::new() } });
-                    if !map_e.is_empty() { if let Some(pl) = map_e.get(&id) { if r_m > 0 { found = pl.iter().any(|&p| p >= t_m); } else { found = pl.iter().any(|&p| p <= t_m); } } }
-                    else { for &(p, sl) in &segment_data[i].0 { if (r_m > 0 && p >= t_m) || (r_m < 0 && p <= t_m) { let mut c = Cursor::new(sl); let mut last = 0;
-                                while (c.position() as usize) < sl.len() { if let Ok(d) = c.read_u64_varint() { last += d; if last == id { found = true; break; } if last > id { break; } } else { break; } } } if found { break; } } }
-                }
-                if !found { return 0; }
-            } 1
-        };
-        let scores = DashMap::<u64, f32>::new();
-        segment_data[rarest_idx].0.par_iter().for_each(|&(p_p, sl)| {
-            let mut c = Cursor::new(sl); let mut last = 0; while (c.position() as usize) < sl.len() {
-                if let Ok(d) = c.read_u64_varint() { last += d; let tf = count_tf(last, p_p); if tf > 0 { *scores.entry(last).or_insert(0.0) += tf as f32 * total_idf; } } else { break; }
-            }
-        });
-        let mut res: Vec<_> = scores.into_iter().collect(); res.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal)); res.truncate(limit); Ok(res)
+        let mut res: Vec<_> = matches.into_iter().map(|id| (id, total_idf)).collect();
+        res.truncate(limit); Ok(res)
     }
+}
+
+pub async fn save_lengths(files: &[String], root: &str) -> Result<()> {
+    let path = Path::new(root).join("lengths.bin"); if path.exists() { return Ok(()); }
+    log_info!("Indexing lengths..."); let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(path).await?;
+    let mut buffer = Vec::with_capacity(10 * 1024 * 1024);
+    for f in files {
+        let mut rdr = CsvReader::from_reader(GzDecoder::new(get_reader(f)?));
+        for result in rdr.records() { let record = result?; let text = record.get(record.len()-1).unwrap(); buffer.extend_from_slice(&(text.len() as u16).to_le_bytes()); if buffer.len() > 8 * 1024 * 1024 { file.write_all(&buffer).await?; buffer.clear(); } }
+    }
+    file.write_all(&buffer).await?; Ok(())
+}
+
+pub async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[String], root: &str) -> Result<()> {
+    log_info!("Processing {} level...", ngram_name); if Path::new(root).join(format!("{}.data", ngram_name)).exists() { return Ok(()); }
+    let chunk_dir = Path::new(root).join("chunks"); let mut chunk_idx = 0; let mut global_doc_id = 0;
+    for file_chunk in files.chunks(23) {
+        if chunk_dir.join(format!("{}_{}.data", ngram_name, chunk_idx)).exists() {
+            for f in file_chunk { global_doc_id += CsvReader::from_reader(GzDecoder::new(get_reader(f)?)).records().count() as u64; }
+            chunk_idx += 1; continue;
+        }
+        let mut map: HashMap<([u8; N], u16), Vec<u64>> = HashMap::new();
+        for f in file_chunk {
+            let mut rdr = CsvReader::from_reader(GzDecoder::new(get_reader(f)?));
+            for result in rdr.records() {
+                let record = result?; let text = record.get(record.len()-1).unwrap().as_bytes();
+                for pos in 0..text.len() { if pos + N <= text.len() { let mut term = [0u8; N]; term.copy_from_slice(&text[pos..pos+N]); map.entry((term, pos as u16)).or_default().push(global_doc_id); } }
+                global_doc_id += 1;
+            }
+        }
+        write_ngram_chunk(ngram_name, chunk_idx, map, root).await?; chunk_idx += 1;
+    }
+    merge_chunks(ngram_name, chunk_idx, root, N).await?; Ok(())
+}
+
+pub async fn create_index_part1(files: &[String], root: &str) -> Result<()> {
+    save_lengths(files, root).await?;
+    process_ngram_level_multi::<1>("unigram", files, root).await?;
+    process_ngram_level_multi::<2>("bigram", files, root).await?;
+    process_ngram_level_multi::<3>("trigram", files, root).await?;
+    Ok(())
+}
+
+pub async fn create_index_part2(files: &[String], root: &str) -> Result<()> {
+    process_ngram_level_multi::<4>("fourgram", files, root).await?;
+    Ok(())
+}
+
+pub async fn create_index_multi(files: &[String], root: &str) -> Result<()> {
+    create_index_part1(files, root).await?;
+    create_index_part2(files, root).await?;
+    Ok(())
+}
+
+pub fn list_gcs_objects(bucket: &str) -> Result<Vec<String>> {
+    let url = format!("https://storage.googleapis.com/storage/v1/b/{}/o", bucket);
+    let resp: GcsListResponse = reqwest::blocking::get(url)?.json()?;
+    Ok(resp.items.into_iter().filter(|i| i.name.ends_with(".gz")).map(|i| i.media_link).collect())
+}
+
+pub fn get_reader(path_or_url: &str) -> Result<Box<dyn Read>> {
+    if path_or_url.starts_with("http") { Ok(Box::new(reqwest::blocking::get(path_or_url)?)) } else { Ok(Box::new(StdFile::open(path_or_url)?)) }
 }
 
 #[derive(Eq, PartialEq)]
@@ -407,51 +413,4 @@ pub async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, 
         if starts_buffer.len() > 8 * 1024 * 1024 { final_starts_file.write_all(&starts_buffer).await?; starts_buffer.clear(); }
     }
     final_data_file.write_all(&data_buffer).await?; final_offset_file.write_all(&offset_buffer).await?; final_starts_file.write_all(&starts_buffer).await?; log_info!("Merged {} final index.", ngram_name); Ok(())
-}
-
-pub fn get_reader(path_or_url: &str) -> Result<Box<dyn Read>> {
-    if path_or_url.starts_with("http") { Ok(Box::new(reqwest::blocking::get(path_or_url)?)) } else { Ok(Box::new(StdFile::open(path_or_url)?)) }
-}
-
-pub async fn save_lengths(files: &[String], root: &str) -> Result<()> {
-    let path = Path::new(root).join("lengths.bin"); if path.exists() { return Ok(()); }
-    log_info!("Indexing lengths..."); let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(path).await?;
-    let mut buffer = Vec::with_capacity(10 * 1024 * 1024);
-    for f in files {
-        let mut rdr = CsvReader::from_reader(GzDecoder::new(get_reader(f)?));
-        for result in rdr.records() { let record = result?; let text = record.get(record.len()-1).unwrap(); buffer.extend_from_slice(&(text.len() as u16).to_le_bytes()); if buffer.len() > 8 * 1024 * 1024 { file.write_all(&buffer).await?; buffer.clear(); } }
-    }
-    file.write_all(&buffer).await?; Ok(())
-}
-
-pub async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[String], root: &str) -> Result<()> {
-    log_info!("Processing {} level...", ngram_name); if Path::new(root).join(format!("{}.data", ngram_name)).exists() { return Ok(()); }
-    let chunk_dir = Path::new(root).join("chunks"); let mut chunk_idx = 0; let mut global_doc_id = 0;
-    for file_chunk in files.chunks(23) {
-        if chunk_dir.join(format!("{}_{}.data", ngram_name, chunk_idx)).exists() {
-            for f in file_chunk { global_doc_id += CsvReader::from_reader(GzDecoder::new(get_reader(f)?)).records().count() as u64; }
-            chunk_idx += 1; continue;
-        }
-        let mut map: HashMap<([u8; N], u16), Vec<u64>> = HashMap::new();
-        for f in file_chunk {
-            let mut rdr = CsvReader::from_reader(GzDecoder::new(get_reader(f)?));
-            for result in rdr.records() {
-                let record = result?; let text = record.get(record.len()-1).unwrap().as_bytes();
-                for pos in 0..text.len() { if pos + N <= text.len() { let mut term = [0u8; N]; term.copy_from_slice(&text[pos..pos+N]); map.entry((term, pos as u16)).or_default().push(global_doc_id); } }
-                global_doc_id += 1;
-            }
-        }
-        write_ngram_chunk(ngram_name, chunk_idx, map, root).await?; chunk_idx += 1;
-    }
-    merge_chunks(ngram_name, chunk_idx, root, N).await?; Ok(())
-}
-
-pub async fn create_index_multi(files: &[String], root: &str) -> Result<()> {
-    save_lengths(files, root).await?; process_ngram_level_multi::<1>("unigram", files, root).await?; process_ngram_level_multi::<2>("bigram", files, root).await?; process_ngram_level_multi::<3>("trigram", files, root).await?; process_ngram_level_multi::<4>("fourgram", files, root).await?; Ok(())
-}
-
-pub fn list_gcs_objects(bucket: &str) -> Result<Vec<String>> {
-    let url = format!("https://storage.googleapis.com/storage/v1/b/{}/o", bucket);
-    let resp: GcsListResponse = reqwest::blocking::get(url)?.json()?;
-    Ok(resp.items.into_iter().filter(|i| i.name.ends_with(".gz")).map(|i| i.media_link).collect())
 }
