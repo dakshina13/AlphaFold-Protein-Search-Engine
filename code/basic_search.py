@@ -1,25 +1,19 @@
 import tarfile,os,sys,gzip,time,pickle,re
-from search import find_subseq
-# from ttdscw3.code.search import *
+import protein_search
+from array import array
+from concurrent.futures import ThreadPoolExecutor
 
-def load_index():
-    # reads index from file
-    filename = sys.argv[1]
-    f = open(filename, 'rb')
-    (proteins_array, proteins_map, unigram_map, bigram_map, trigram_map, fourgram_map) = pickle.load(f)
-    f.close()
-    return (proteins_array, proteins_map, unigram_map, bigram_map, trigram_map, fourgram_map)
-
+INDEX_PATH = r"/home/pkolte/ed/ttds/ttdscw3/rust/index_1"
 
 
 def tokenize(query: str) -> list[str]:
     """"Tokenizes input string into list of tokens:
-    Tokens can be: 
+    Tokens can be:
     - operator -> AND, OR, NOT
     - parenthesis for ordering
     - proximity #num(term1 term1)
     - terms (protein sequences, keywords, etc)
-    
+
     Input: query string
     Output: list of tokens"""
     tokens = []
@@ -49,7 +43,7 @@ def tokenize(query: str) -> list[str]:
             else:
                 raise SyntaxError(f"Malformed proximity token at position {i}: {query[i:]}")
 
-        # any other contiguous non-space, non-paren run -> operator or bare term    
+        # any other contiguous non-space, non-paren run -> operator or bare term
         match = re.match(r'[^\s()#]+', query[i:])
         if match:
             tokens.append(match.group(0))
@@ -61,7 +55,6 @@ def tokenize(query: str) -> list[str]:
     return tokens
 
 
-
 class Term:
     """Leaf node — a bare protein sequence or proximity expression."""
     def __init__(self, value: str):
@@ -71,19 +64,10 @@ class Term:
         return f"Term({self.value!r})"
 
 
-class UnaryNot:
-    """NOT <operand>"""
-    def __init__(self, operand):
-        self.operand = operand
-
-    def __repr__(self):
-        return f"NOT({self.operand!r})"
-
-
 class BinOp:
-    """<left> AND|OR <right>"""
+    """<left> AND|OR|AND_NOT <right>"""
     def __init__(self, op: str, left, right):
-        self.op = op                # 'and' | 'or'
+        self.op = op                # 'and' | 'or' | 'and_not'
         self.left = left
         self.right = right
 
@@ -91,19 +75,17 @@ class BinOp:
         return f"{self.op.upper()}({self.left!r}, {self.right!r})"
 
 
-
 # Precedence (lowest → highest):
 #   OR
-#   AND
-#   NOT          (unary, prefix)
-#   ( … )       (grouping)
-#   term / #k() (atoms)
+#   AND / AND NOT    (AND NOT is a single combined operator, NOT is not valid alone)
+#   ( … )           (grouping)
+#   term / #k()     (atoms)
 #
 # Grammar:
-#   expr      → and_expr ( 'or'  and_expr )*
-#   and_expr  → not_expr ( 'and' not_expr )*
-#   not_expr  → 'not' not_expr | atom
+#   expr      → and_expr ( 'or' and_expr )*
+#   and_expr  → atom ( ('and' ['not'] | ε) atom )*   ← juxtaposition = implicit AND
 #   atom      → '(' expr ')' | TERM | PROXIMITY
+
 class Parser:
     def __init__(self, tokens: list[str]):
         self.tokens = tokens
@@ -134,9 +116,7 @@ class Parser:
 
     def expr(self):
         """OR level (lowest precedence binary op)."""
-        # check there exists a higher precedence expression on the left first OR -> AND -> NOT
         left = self.and_expr()
-        # check for existence(not out of bounds) and if it is an 'or' operator
         while self.peek() and self.peek().lower() == 'or':
             self.advance()                      # consume 'or'
             right = self.and_expr()
@@ -144,21 +124,17 @@ class Parser:
         return left
 
     def and_expr(self):
-        """AND level."""
-        left = self.not_expr()
+        """AND / AND NOT level.  NOT is only valid directly after AND."""
+        left = self.atom()
         while self.peek() and self.peek().lower() == 'and':
             self.advance()                      # consume 'and'
-            right = self.not_expr()
-            left = BinOp('and', left, right)
+            is_not = self.peek() and self.peek().lower() == 'not'
+            if is_not:
+                self.advance()                  # consume 'not'
+            right = self.atom()
+            op = 'and_not' if is_not else 'and'
+            left = BinOp(op, left, right)
         return left
-
-    def not_expr(self):
-        """NOT (unary prefix)."""
-        if self.peek() and self.peek().lower() == 'not':
-            self.advance()                      # consume 'not'
-            operand = self.not_expr()           # allows chained NOTs
-            return UnaryNot(operand)
-        return self.atom()
 
     def atom(self):
         """Grouping parens, proximity tokens, or bare terms."""
@@ -179,357 +155,231 @@ class Parser:
             return Term(token)
 
         # bare term (protein sequence, keyword, …)
-        # reject stray operators in term position
+        # reject stray operators / NOT in term position
         if token.lower() in ('and', 'or', 'not', ')'):
             raise SyntaxError(f"Unexpected operator/token in term position: '{token}'")
 
         self.advance()
         return Term(token)
 
-def wildcard_to_regex(pattern: str) -> tuple[str, bool, bool]:
-    """
-    Wildcard grammar:
-      ^  beginning of string
-      $  end of string
-      .  any character
-      *  any string
-    """
-    pattern = pattern.strip()
-    has_start = pattern.startswith('^')
-    has_end = pattern.endswith('$')
 
-    # ^ only allowed at beginning, $ only allowed at end
-    if '^' in pattern[1:]:
-        raise SyntaxError("'^' is only allowed at the beginning of a wildcard term")
-    if '$' in pattern[:-1]:
-        raise SyntaxError("'$' is only allowed at the end of a wildcard term")
-
-    # Escape regex metacharacters EXCEPT special ones: ^ $ . *
-    esc = re.escape(pattern)
-    esc = esc.replace(r'\^', '^').replace(r'\$', '$').replace(r'\.', '.').replace(r'\*', '*')
-
-    # Translate '*' (any string) into regex '.*'
-    esc = esc.replace('*', '.*')
-
-    return esc, has_start, has_end
-
-
-# ---───────────────────────────────────────────── replace this later ──────────────────────────────────────────────
-def doc_sequence(doc_id: int) -> str:
-    """
-    Returns the protein sequence string for a given doc_id.
-    """
-    entry = proteins_array[doc_id]
-
-    if isinstance(entry, (tuple, list)) and len(entry) >= 2:
-        return entry[1]
-    return entry
-
-def extract_literals(pattern: str) -> list[str]:
-    """
-    From wildcard pattern, extract literals (A-Z)
-    Example: '^MK*TYPS$' -> ['MK', 'TYPS']
-    """
-    # Strip anchors so they don't appear in literals
-    p = pattern.strip()
-    if p.startswith('^'):
-        p = p[1:]
-    if p.endswith('$'):
-        p = p[:-1]
-    return re.findall(r'[A-Z]+', p)
-
-
-def candidate_docs_for_literal(lit: str) -> set[int]:
-    """
-    Return doc_ids that contain literal lit somewhere.
-    Uses fourgram_map primarily. For lit >= 4 this is strong pruning.
-    """
-    if len(lit) >= 4:
-        four = lit[:4]
-        pos_map = fourgram_map.get(four, {})
-
-        candidates = set()
-
-        for pos, docset in pos_map.items():
-            # Verify that the whole literal matches at that position using index recursion
-            if find_subseq(pos, lit):
-                candidates |= docset
-
-        return candidates
-
-    # Weak pruning fallback for 1-3 char literals
-    if len(lit) == 3:
-        pos_map = trigram_map.get(lit, {})
-    elif len(lit) == 2:
-        pos_map = bigram_map.get(lit, {})
-    elif len(lit) == 1:
-        pos_map = unigram_map.get(lit, {})
-    else:
-        return set(range(len(proteins_array)))
-
-    candidates = set()
-    for _, docset in pos_map.items():
-        candidates |= docset
-    return candidates
-
-
-
-def candidate_docs_for_pattern(pattern: str) -> set[int]:
-    """
-    Fast candidate pruning:
-      - extract all literal chunks
-      - use all chunks length>=4 if available
-      - intersect candidate sets
-      - start intersection from the smallest set to minimize work
-    """
-    lits = extract_literals(pattern)
-
-    if not lits:
-        return set(range(len(proteins_array)))
-
-    # Prefer strong literals (>=4). else fall back to the single longest literal.
-    strong = [x for x in lits if len(x) >= 4]
-    if strong:
-        chosen = strong
-    else:
-        chosen = [max(lits, key=len)]  # best we can do
-
-    # Build candidate sets for each chosen literal
-    cand_sets = []
-    for lit in chosen:
-        c = candidate_docs_for_literal(lit)
-        cand_sets.append(c)
-        if not c:   # early exit: no docs contain this chunk => no matches at all
-            return set()
-
-    # Intersect starting from the smallest set
-    cand_sets.sort(key=len)
-    candidates = cand_sets[0].copy()
-    for s in cand_sets[1:]:
-        candidates &= s
-        if not candidates:
-            return set()
-
-    return candidates
-
-
-
-def get_posting_wildcard(pattern: str):
-    regex, has_start, has_end = wildcard_to_regex(pattern)
-    compiled = re.compile(regex)
-
-    posting = {}
-
-    matches_empty = compiled.match("") is not None
-
-    # use intersection-pruned candidates
-    candidates = candidate_docs_for_pattern(pattern)
-
-    for doc_id in candidates:
-        seq = doc_sequence(doc_id)
-
-        if has_start or has_end:
-            m = compiled.search(seq)
-            if m:
-                posting[str(doc_id)] = [m.start()]
-        else:
-            if matches_empty:
-                posting[str(doc_id)] = [0]
-                continue
-            overlap = re.compile(f"(?=({regex}))")
-            hits = [m.start() for m in overlap.finditer(seq)]
-            if hits:
-                posting[str(doc_id)] = hits
-
-    return posting
-
-
-
-def is_wildcard_term(term: str) -> bool:
-    return any(ch in term for ch in ['^', '$', '.', '*'])
-
-# for testing purposes only: dummy implementation of get_posting
-def get_posting(phrase):
-    """
-    input: term like 'ABCD' or '^MK.*TY$' etc
-    output: posting list {docID: [pos...]}
-    """
-    if is_wildcard_term(phrase):
-        return get_posting_wildcard(phrase)
-    
-    four = phrase[:4]
-    pos_map = fourgram_map.get(four, {})
-    posting = {}
-    for pos in sorted(pos_map):
-        pos_set = find_subseq(pos, phrase)
-        if len(pos_set) > 0:
-            posting[pos] = pos_set
-    return posting
-
-
-# utilizting merge algorthm for searching for searching for documents that contain term1 and term2, for efficient searching
+# utilizing merge algorithm for documents containing both terms
 # returns sorted list of document IDs that contain both terms
-def merge_and(posting_1, posting_2):
-    """input: posting_1 = {docID1: [pos1, pos2, ...]} etc..  
-    output: result = {docID: [pos1, pos2, ...]} where docID contains both posting_1 and posting_2 
-    
-    positions are concatenated lists of positions from both terms for that docID
-    """
+def merge_and(term1, term2):
+    i = j = 0
+    la, lb = len(term1), len(term2)
+    out = []
 
-    # get the keys (document IDs) from both term postings for comparison(no need for positions here)
-    keys_a = sorted(posting_1.keys(), key=int)
-    keys_b = sorted(posting_2.keys(), key=int)
-    result = {}
-    i, j = 0, 0
-
-    while i < len(keys_a) and j < len(keys_b):
-
-        if keys_a[i] == keys_b[j]:
-            result[keys_a[i]] = posting_1[keys_a[i]] + posting_2[keys_b[j]]  # add to result if both terms found in same document
+    while i < la and j < lb:
+        av = term1[i]
+        bv = term2[j]
+        if av == bv:
+            out.append(av)
             i += 1
             j += 1
-        elif keys_a[i] < keys_b[j]:
+        elif av < bv:
             i += 1
         else:
             j += 1
-    return result
 
-def merge_or(posting_1, posting_2):
-    """"
-    input: posting_1 = {docID1: [pos1, pos2, ...]} etc..  
-    output: result = {docID: [pos1, pos2, ...]} where docID contains either posting_1 or posting_2 or both"""
+    return out
 
-    result = dict(posting_1)
-    for doc, positions in posting_2.items():
-        if doc in result:
-            result[doc] += positions
+
+def merge_or(term1, term2):
+    i = j = 0
+    la, lb = len(term1), len(term2)
+    out = []
+
+    while i < la and j < lb:
+        av = term1[i]
+        bv = term2[j]
+        if av == bv:
+            out.append(av)
+            i += 1
+            j += 1
+        elif av < bv:
+            out.append(av)
+            i += 1
         else:
-            result[doc] = positions
-    return result
+            out.append(bv)
+            j += 1
 
-# find documents that contain term1 but not term2 using set difference
-# unused in final implementation but kept for reference
-def merge_diff(posting_1, posting_2):
-    """ input: posting_1 = {docID1: [pos1, pos2, ...]} etc..  
-    output: result = {docID: [pos1, pos2, ...]} where docID contains posting_1 but NOT posting_2
-    """
-    keys_b = set(posting_2.keys())
-    return {doc: pos for doc, pos in posting_1.items() if doc not in keys_b}
+    if i < la: out.extend(term1[i:])
+    if j < lb: out.extend(term2[j:])
+    return out
 
 
-def proximity_search(posting_1, posting_2, k, ordered=False):
-    """ input: posting_1 = {docID1: [pos1, pos2, ...]} etc..  
-    output: result = {docID: [pos1, pos2, ...]} where docID contains all matched positions within k distance
-    ordered: if True, word2 must appear within k positions after word1
-    unordered: if False, word2 can appear within k positions before or after word1(absolute position difference)
-    """
+def merge_and_not(term1, term2):
+    """Return docs in term1 that are NOT in term2 (both sorted lists)."""
+    i = j = 0
+    la, lb = len(term1), len(term2)
+    out = []
 
-    # faster than using the AND function because we dont need the full position lists for all documents
-    # contains docIDs that contain both terms
-    common_docs = posting_1.keys() & posting_2.keys()
-
-    hits = {}
-    for d in common_docs:
-        # get position lists for both terms in this document
-        A = posting_1.get(d, [])
-        B = posting_2.get(d, [])
-        
-        i = j = 0
-        found = False
-        if not ordered:
-            # unordered proximity search, dont care about order of words 
-            while i < len(A) and j < len(B):
-                if abs(A[i] - B[j]) <= k:
-                    # if we find it within the ditance k, we stop searching this document and add it to hits
-                    found = True
-                    break
-                if A[i] < B[j]:
-                    i += 1
-                else:
-                    j += 1
+    while i < la and j < lb:
+        av = term1[i]
+        bv = term2[j]
+        if av == bv:
+            i += 1
+            j += 1
+        elif av < bv:
+            out.append(av)
+            i += 1
         else:
-            # Ordered proximity: word2 must appear within k positions after word1
-            while i < len(A) and j < len(B):
-                diff = B[j] - A[i]
-                if 0 <= diff <= k:
-                    found = True
-                    break
-                if A[i] <= B[j]:
-                    i += 1
-                else:
-                    j += 1
-        if found:
-            hits[d] = A + B  # concatenate position lists for both terms
+            j += 1
 
-    return hits
+    if i < la:
+        out.extend(term1[i:])
+    return out
 
-def evaluate(node, all_doc_ids):
-    """ Recursively evaluates the AST node and returns the posting list (dict) for that node."""
-    print(f"Evaluating node: {node!r}")
 
-    # first we check if it is a leaf node (term/proximity)
-    # if so we get its posting list directly
+def expand_proximity_to_wildcards(term1: str, term2: str, k: int) -> list[str]:
+    """
+    Expand #k(term1 term2) into all non-overlapping wildcard patterns whose
+    gap size j (characters between the two terms) ranges from 0 to k:
+      term1 + '.'*j + term2   for j in 0..k  (term1 before term2)
+      term2 + '.'*j + term1   for j in 0..k  (term2 before term1)
+    Duplicates are removed (e.g. when term1 == term2).
+    """
+    patterns = []
+    for j in range(k + 1):
+        patterns.append(term1 + '.' * j + term2)
+    for j in range(k + 1):
+        patterns.append(term2 + '.' * j + term1)
+    return list(dict.fromkeys(patterns))  # deduplicate, preserve order
+
+
+def proximity_via_wildcards(term1: str, term2: str, k: int) -> list:
+    """
+    Evaluate #k(term1 term2) by:
+      1. Expanding into 2*(k+1) wildcard patterns (all gap sizes 0..k, both orderings).
+      2. Querying each pattern concurrently via the Rust engine.
+      3. OR-ing (union) all result sets.
+    """
+    patterns = expand_proximity_to_wildcards(term1, term2, k)
+
+    with ThreadPoolExecutor() as ex:
+        results = list(ex.map(lambda p: protein_search.search(INDEX_PATH, p), patterns))
+
+    combined: set[int] = set()
+    for r in results:
+        combined.update(r)
+    return sorted(combined)
+
+
+def evaluate(node):
+    """Recursively evaluates the AST node and returns a sorted list of matching doc IDs."""
+
     if isinstance(node, Term):
         value = node.value
 
-    # proximity token: #k(term1 term2)
+        # proximity token: #k(term1 term2)
+        # Expanded to wildcard: term1{'.'*k}term2 OR term2{'.'*k}term1
         if value.startswith('#'):
-            match = re.match(r'#(\d+)\((\S+)\s+(\S+)\)', value)
+            match = re.match(r'#(\d+)\((\S+)[\s,]+(\S+)\)', value)
             if not match:
                 raise SyntaxError(f"Malformed proximity token: {value}")
             k = int(match.group(1))
             term1 = match.group(2)
             term2 = match.group(3)
-            # look up each term's postings, hand both dicts to proximity_search
-            postings_1 = get_posting(term1)
-            postings_2 = get_posting(term2)
-            
-            # could make ordered a different option that can be changed by user(later)
-            return proximity_search(postings_1, postings_2, k, ordered=False)
+            return proximity_via_wildcards(term1, term2, k)
 
-        # bare protein sequence — return its postings dict directly
-        return get_posting(value)
-    
-    # NOT node
-    elif isinstance(node, UnaryNot):
-        # if a NOT node is encountered, first we evaluate the operand inside the NOT to get its posting list
-        # then we compute the set difference between all_doc_ids and the operand's posting list to get the documents that do NOT contain the term
-        evaluated_operand = evaluate(node.operand, all_doc_ids)
+        # bare protein sequence
+        return protein_search.search(INDEX_PATH, value)
 
-        # we leave the positions list empty as we only care about document IDs here(cant really use positions for NOT)
-        return {str(doc): [] for doc in all_doc_ids if str(doc) not in evaluated_operand}
-
-    # if it is a binary operator node (AND/OR)
     elif isinstance(node, BinOp):
-        postings_1 = evaluate(node.left, all_doc_ids)
-        postings_2 = evaluate(node.right, all_doc_ids)
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            # parallel evaluation of left and right subtrees to utilize multiple CPU cores for potentially expensive operations
+            f_left  = ex.submit(evaluate, node.left)
+            f_right = ex.submit(evaluate, node.right)
+            postings_1 = f_left.result()
+            postings_2 = f_right.result()
 
-        if node.op == 'and':
+        if node.op == 'and_not':
+            return merge_and_not(postings_1, postings_2)
+        elif node.op == 'and':
             return merge_and(postings_1, postings_2)
         elif node.op == 'or':
             return merge_or(postings_1, postings_2)
         else:
-            raise ValueError(f"Unsupported AST node type: {type(node)}")
-        
+            raise ValueError(f"Unknown op: {node.op!r}")
+
     raise TypeError(f"Unrecognised AST node type: {type(node)}")
 
 
-def parser(query, all_docs_ids):
-    tokens = tokenize(query)
+def insert_implicit_and(tokens: list[str]) -> list[str]:
+    """Insert AND between two adjacent tokens that are both terms/groups."""
+    result = []
+    ops = {'and', 'or', 'not'}
+    for i, tok in enumerate(tokens):
+        result.append(tok)
+        if i + 1 < len(tokens):
+            nxt = tokens[i + 1]
+            if tok.lower() not in ops and tok != '(' \
+               and nxt.lower() not in ops and nxt != ')':
+                result.append('AND')
+    return result
+
+
+def evaluate_query(query):
+    tokens = insert_implicit_and(tokenize(query))
     tree = Parser(tokens).parse()
-    return evaluate(tree, all_docs_ids)
+    return evaluate(tree)
 
-(proteins_array, proteins_map, unigram_map, bigram_map, trigram_map, fourgram_map) = load_index()
-all_doc_ids = set(range(len(proteins_array)))
-elapsed_time = -time.perf_counter()
-result_postings = parser('ILEILE AND NOT ABCD OR NOT XYZ AND #10(XY GH) ', all_doc_ids)
-result_postings = parser('^MK*TYPS$ AND NOT ABCD', all_doc_ids)
-result_postings = parser('MK.NPY OR FG*LAG', all_doc_ids)
 
-result_postings = parser('MKNPY AND FGFLAG AND TYPS', all_doc_ids)
-print(result_postings)
+if __name__ == '__main__':
+    tests = [
+        # ── basic terms ───────────────────────────────────────────────────────
+        ("single char (common)",        "M"),            # Met, very common start residue
+        ("two char term",               "MK"),           # Met-Lys
+        ("four char term",              "ACDE"),         # Ala-Cys-Asp-Glu
+        ("term that does not exist",    "WWWWWWWW"),     # 8x Trp in a row, expect 0
 
-elapsed_time += time.perf_counter()
-print(f"Query executed in {elapsed_time:.6f} seconds")
-# for doc_id, positions in result_postings.items():
-    # print(f"Doc ID: {proteins_array[doc_id][0]}, Positions: {positions}")
+        # ── wildcards ─────────────────────────────────────────────────────────
+        ("wildcard prefix anchor",      "^MK*"),         # sequences starting with MK
+        ("wildcard suffix anchor",      "*ACDE$"),       # sequences ending with ACDE
+        ("wildcard any-char (.)",       "M.K"),          # M, any residue, K
+        ("wildcard mid-sequence",       "MK*AL"),        # MK followed anywhere by AL
+
+        # ── implicit AND (juxtaposition) ──────────────────────────────────────
+        ("implicit AND two terms",      "MK AL"),
+        ("implicit AND three terms",    "MK AL GP"),
+        ("implicit AND five terms",     "MK AL GP ST VK"),
+
+        # ── explicit boolean operators ────────────────────────────────────────
+        ("explicit AND",                "MK AND AL"),
+        ("OR",                          "MK OR AL"),
+        ("AND NOT",                     "MK AND NOT AL"),
+
+        # ── parallelisation stress ────────────────────────────────────────────
+        ("same term OR itself",         "M OR M"),       # both subtrees run in parallel, result == M
+        ("same term AND itself",        "M AND M"),      # result should equal single M
+
+        # ── proximity ─────────────────────────────────────────────────────────
+        ("proximity k=2",               "#2(MK AL)"),
+        ("proximity k=10",              "#10(MK AL)"),
+        ("proximity same term",         "#3(MK MK)"),    # deduplication in expand_proximity
+        ("proximity very large k",      "#30(MK AL)"),   # 62 patterns, stresses thread pool
+
+        # ── nesting & parentheses ─────────────────────────────────────────────
+        ("parenthesised OR then AND",   "(MK OR AL) AND GP"),
+        ("deeply nested",               "((MK OR AL) AND (GP OR ST)) AND VK"),
+        ("implicit AND with parens",    "MK (AL OR GP) ST"),
+        ("complex mixed",               "((MK OR AL) AND NOT GP) OR (ST AND VK)"),
+
+        # ── adversarial / edge cases ──────────────────────────────────────────
+        ("empty query",                 ""),             # expect SyntaxError
+        ("mismatched paren",            "(MK AND AL"),   # expect SyntaxError
+        ("bare NOT",                    "NOT MK"),       # NOT only valid after AND
+        ("operator as only token",      "AND"),          # expect SyntaxError
+    ]
+
+    print(f"{'TIME':>8}  {'RESULTS':>10}  LABEL  (query)")
+    print("-" * 72)
+    for label, query in tests:
+        try:
+            t = -time.perf_counter()
+            result = evaluate_query(query)
+            t += time.perf_counter()
+            print(f"{t:7.3f}s  {len(result):>10}  {label}  ({query!r})")
+        except Exception as e:
+            print(f"{'ERROR':>8}  {'':>10}  {label}  ({query!r})  ->  {type(e).__name__}: {e}")
