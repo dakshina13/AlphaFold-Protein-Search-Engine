@@ -1,10 +1,9 @@
 import tarfile,os,sys,gzip,time,pickle,re
 import protein_search
-from pyroaring import BitMap
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 
-INDEX_PATH = r"C:\\Users\\Sh\\OneDrive\\Desktop\\TTDS CW3\\protein_data\\new_index"
+INDEX_PATH = r"/home/pkolte/ed/ttds/ttdscw3/rust/index_1"
 
 
 def tokenize(query: str) -> list[str]:

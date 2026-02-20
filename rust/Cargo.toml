@@ -23,4 +23,4 @@ dashmap = "6.1.0"
 
 [lib]
 name = "protein_search"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
