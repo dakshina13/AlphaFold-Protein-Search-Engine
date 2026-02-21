@@ -251,9 +251,19 @@ impl WildcardSearcher {
 
     pub fn search_ranked(&self, query: &str, limit: usize) -> Result<Vec<(u64, f32)>> {
         let matches = self.search(query, Some(1000000))?;
+        if matches.is_empty() { return Ok(Vec::new()); }
         let (segments, _, _, _, _) = Self::parse_to_segments(query);
-        let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000) as f32;
-        let mut total_idf = 0.0;
+        let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000);
+        let segment_positions: Vec<TermPositions> = segments.par_iter().map(|s| {
+            match s.len() {
+                1 => self.s1.get_term_positions(s.as_bytes()[0..1].try_into().unwrap(), num_docs),
+                2 => self.s2.get_term_positions(s.as_bytes()[0..2].try_into().unwrap(), num_docs),
+                3 => self.s3.get_term_positions(s.as_bytes()[0..3].try_into().unwrap(), num_docs),
+                _ => self.s4.get_term_positions(s.as_bytes()[0..4].try_into().unwrap(), num_docs),
+            }
+        }).collect::<Result<Vec<_>>>()?;
+
+        let mut segment_idfs = Vec::new();
         for s in &segments {
             let count = match s.len() {
                 1 => self.s1.get_term_count(s.as_bytes()[0..1].try_into().unwrap()),
@@ -261,9 +271,23 @@ impl WildcardSearcher {
                 3 => self.s3.get_term_count(s.as_bytes()[0..3].try_into().unwrap()),
                 _ => self.s4.get_term_count(s.as_bytes()[0..4].try_into().unwrap()),
             };
-            total_idf += (num_docs / (count as f32 + 1.0)).ln();
+            segment_idfs.push((num_docs as f32 / (count as f32 + 1.0)).ln());
         }
-        let mut res: Vec<_> = matches.into_iter().map(|id| (id, total_idf)).collect();
+
+        let mut res: Vec<_> = matches.into_par_iter().map(|id| {
+            let mut score = 0.0;
+            for i in 0..segments.len() {
+                let tf = segment_positions[i].get_for_doc(id).len() as f32;
+                score += tf * segment_idfs[i];
+            }
+            if let Some(ref l_mmap) = self.lengths {
+                let tl = u16::from_le_bytes(l_mmap[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()) as f32;
+                score /= (tl + 1.0).ln();
+            }
+            (id, score)
+        }).collect();
+
+        res.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
         res.truncate(limit); Ok(res)
     }
 }
