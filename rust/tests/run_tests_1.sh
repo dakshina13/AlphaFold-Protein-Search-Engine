@@ -1,9 +1,8 @@
 #!/bin/bash
 
 # Configuration
-EXE="./target/debug/rust_indexer.exe"
-# If running on Windows with bash (like Git Bash), the path might need adjustment
-# EXE="./target/debug/rust_indexer.exe"
+EXE="./target/release/rust_indexer.exe"
+ROOT="./index_1"
 
 test_query() {
     local query=$1
@@ -11,11 +10,11 @@ test_query() {
     local expected_ids=$3
 
     echo "Testing query: '$query'"
-    output=$($EXE "$query")
-    
+    output=$($EXE "$ROOT" "$query")
+    echo "output $output"
     # Extract match count
     count=$(echo "$output" | grep -oP 'Found \K[0-9]+(?= matches)')
-    
+
     if [ "$count" -eq "$expected_count" ]; then
         echo "  [PASS] Match count: $count"
     else

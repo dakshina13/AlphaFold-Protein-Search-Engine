@@ -1,5 +1,5 @@
-use pyo3::prelude::*;
 use pyo3::exceptions::PyRuntimeError;
+use pyo3::prelude::*;
 
 pub mod engine;
 use engine::WildcardSearcher;
@@ -13,7 +13,8 @@ fn search(py: Python<'_>, index_root: &str, query: &str) -> PyResult<Vec<u64>> {
     py.allow_threads(|| -> anyhow::Result<Vec<u64>> {
         let ws = WildcardSearcher::new(index_root)?;
         ws.search(query, None)
-    }).map_err(to_pyerr)
+    })
+    .map_err(to_pyerr)
 }
 
 #[pymodule]

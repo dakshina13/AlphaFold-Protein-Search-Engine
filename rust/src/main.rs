@@ -1,4 +1,4 @@
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use glob::glob;
 use protein_search::engine::*;
 use rustyline::error::ReadlineError;
@@ -16,10 +16,16 @@ async fn main() -> Result<()> {
         let query = &args[2];
         let limit = args.get(3).and_then(|s| s.parse::<usize>().ok());
 
-        let ws = WildcardSearcher::new(root).context(format!("Failed to load index from {}", root))?;
+        let ws =
+            WildcardSearcher::new(root).context(format!("Failed to load index from {}", root))?;
         let start = std::time::Instant::now();
         let m = ws.search(query, limit).context("Search failed")?;
-        println!("Found {} matches in {:?}\nFirst IDs: {:?}", m.len(), start.elapsed(), &m[..m.len().min(10)]);
+        println!(
+            "Found {} matches in {:?}\nFirst IDs: {:?}",
+            m.len(),
+            start.elapsed(),
+            &m[..m.len().min(10)]
+        );
         return Ok(());
     }
 
@@ -34,23 +40,30 @@ async fn main() -> Result<()> {
         match readline {
             Ok(line) => {
                 let input = line.trim();
-                if input.is_empty() { continue; }
+                if input.is_empty() {
+                    continue;
+                }
                 let _ = rl.add_history_entry(input);
 
-                if input == "exit" { break; }
-                else if input.starts_with("set_index_root ") {
+                if input == "exit" {
+                    break;
+                } else if input.starts_with("set_index_root ") {
                     root = input[15..].trim().to_string();
                     println!("Index root set to: {}", root);
-                }
-                else if input.starts_with("set_metadata_dir ") {
+                } else if input.starts_with("set_metadata_dir ") {
                     metadata_dir = input[17..].trim().to_string();
                     println!("Metadata dir set to: {}", metadata_dir);
-                }
-                else if input == "index_local" {
+                } else if input == "index_local" {
                     let pattern = format!("{}/metadata-*.gz", metadata_dir);
-                    let files: Vec<String> = glob(&pattern)?.filter_map(Result::ok).map(|p| p.to_string_lossy().into_owned()).collect();
+                    let files: Vec<String> = glob(&pattern)?
+                        .filter_map(Result::ok)
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect();
                     if files.is_empty() {
-                        println!("No metadata files found in {} matching pattern {}", metadata_dir, pattern);
+                        println!(
+                            "No metadata files found in {} matching pattern {}",
+                            metadata_dir, pattern
+                        );
                         continue;
                     }
                     create_index_multi(&files, &root).await?;
@@ -59,7 +72,9 @@ async fn main() -> Result<()> {
                     match list_gcs_objects(gcs_bucket) {
                         Ok(files) => {
                             let mut files = files;
-                            if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) { files.truncate(l); }
+                            if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
+                                files.truncate(l);
+                            }
                             println!("Running index_gcs_1 (part 1: unigram, bigram, trigram)...");
                             create_index_part1(&files, &root).await?;
                         }
@@ -70,7 +85,9 @@ async fn main() -> Result<()> {
                     match list_gcs_objects(gcs_bucket) {
                         Ok(files) => {
                             let mut files = files;
-                            if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) { files.truncate(l); }
+                            if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
+                                files.truncate(l);
+                            }
                             println!("Running index_gcs_2 (part 2: fourgram)...");
                             create_index_part2(&files, &root).await?;
                         }
@@ -81,7 +98,9 @@ async fn main() -> Result<()> {
                     match list_gcs_objects(gcs_bucket) {
                         Ok(files) => {
                             let mut files = files;
-                            if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) { files.truncate(l); }
+                            if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
+                                files.truncate(l);
+                            }
                             println!("Running index_gcs (full index)...");
                             create_index_multi(&files, &root).await?;
                         }
@@ -89,7 +108,9 @@ async fn main() -> Result<()> {
                     }
                 } else if input.starts_with("search ") {
                     let parts: Vec<&str> = input[7..].split_whitespace().collect();
-                    if parts.is_empty() { continue; }
+                    if parts.is_empty() {
+                        continue;
+                    }
                     let query = parts[0];
                     let limit = parts.get(1).and_then(|s| s.parse::<usize>().ok());
 
@@ -98,7 +119,12 @@ async fn main() -> Result<()> {
                             let start = std::time::Instant::now();
                             match ws.search(query, limit) {
                                 Ok(m) => {
-                                    println!("Found {} matches in {:?}\nFirst IDs: {:?}", m.len(), start.elapsed(), &m[..m.len().min(10)]);
+                                    println!(
+                                        "Found {} matches in {:?}\nFirst IDs: {:?}",
+                                        m.len(),
+                                        start.elapsed(),
+                                        &m[..m.len().min(10)]
+                                    );
                                 }
                                 Err(e) => println!("Search error: {}", e),
                             }
@@ -107,9 +133,14 @@ async fn main() -> Result<()> {
                     }
                 } else if input.starts_with("rank ") {
                     let parts: Vec<&str> = input[5..].split_whitespace().collect();
-                    if parts.is_empty() { continue; }
+                    if parts.is_empty() {
+                        continue;
+                    }
                     let query = parts[0];
-                    let limit = parts.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(10);
+                    let limit = parts
+                        .get(1)
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(10);
 
                     match WildcardSearcher::new(&root) {
                         Ok(ws) => {
@@ -117,7 +148,9 @@ async fn main() -> Result<()> {
                             match ws.search_ranked(query, limit) {
                                 Ok(m) => {
                                     println!("Top {} matches in {:?}", m.len(), start.elapsed());
-                                    for (id, score) in m { println!("  Doc ID: {}, Score: {:.4}", id, score); }
+                                    for (id, score) in m {
+                                        println!("  Doc ID: {}, Score: {:.4}", id, score);
+                                    }
                                 }
                                 Err(e) => println!("Ranking error: {}", e),
                             }
@@ -127,15 +160,15 @@ async fn main() -> Result<()> {
                 } else {
                     println!("Unknown command. Available commands: set_index_root, set_metadata_dir, index_local, index_gcs, index_gcs_1, index_gcs_2, search, rank, exit");
                 }
-            },
+            }
             Err(ReadlineError::Interrupted) => {
                 println!("CTRL-C");
                 break;
-            },
+            }
             Err(ReadlineError::Eof) => {
                 println!("CTRL-D");
                 break;
-            },
+            }
             Err(err) => {
                 println!("Error: {:?}", err);
                 break;
