@@ -151,8 +151,15 @@ impl WildcardSearcher {
         let mut segments = Vec::new(); let mut min_gaps = Vec::new(); let mut is_var_gap = Vec::new();
         let (mut cg, mut cv) = (0, false);
         for part in original_parts { match part { QueryPart::Fixed(s) => {
-            if s.len() <= 4 { segments.push(s); min_gaps.push(cg as i32); is_var_gap.push(cv); cg=0; cv=false; }
-            else { for i in 0..=s.len()-4 { segments.push(s[i..i+4].to_string()); min_gaps.push(if i==0 {cg as i32} else {-3}); is_var_gap.push(if i==0 {cv} else {false}); } cg=0; cv=false; }
+            let mut i = 0;
+            while i < s.len() {
+                let len = if s.len() - i >= 4 { 4 } else { s.len() - i };
+                segments.push(s[i..i+len].to_string());
+                min_gaps.push(if i == 0 { cg as i32 } else { 0 });
+                is_var_gap.push(if i == 0 { cv } else { false });
+                i += len;
+            }
+            cg = 0; cv = false;
         } QueryPart::AnyOne => cg += 1, QueryPart::AnySequence => cv = true, } }
         (segments, min_gaps, is_var_gap, cg as usize, cv)
     }
@@ -178,8 +185,9 @@ impl WildcardSearcher {
         let mut q = query.trim();
         let starts_with_anchor = q.starts_with('^'); if starts_with_anchor { q = &q[1..]; }
         let ends_with_anchor = q.ends_with('$'); if ends_with_anchor { q = &q[..q.len()-1]; }
-        let (segments, min_gaps, is_var_gap, trailing_cg, trailing_cv) = Self::parse_to_segments(q);
+        let (segments, min_gaps, mut is_var_gap, trailing_cg, trailing_cv) = Self::parse_to_segments(q);
         if segments.is_empty() { return Ok(Vec::new()); }
+        if !starts_with_anchor { is_var_gap[0] = true; }
 
         let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(400_000_000);
         let segment_positions: Vec<TermPositions> = segments.par_iter().map(|s| {
@@ -223,11 +231,11 @@ impl WildcardSearcher {
                     if !is_var_gap[0] {
                         if pos_lists[0].binary_search(&(min_gaps[0] as u16)).is_err() { continue; }
                     } else {
-                        if *pos_lists[0].first().unwrap() < min_gaps[0] as u16 { continue; }
+                        if *pos_lists[0].last().unwrap() < min_gaps[0] as u16 { continue; }
                     }
                 }
 
-                if Self::check_match(0, - (segments[0].len() as i32) - (min_gaps[0]), &segments, &pos_lists, &min_gaps, &is_var_gap) {
+                if Self::check_match(0, 0, &segments, &pos_lists, &min_gaps, &is_var_gap) {
                     if ends_with_anchor {
                         if let Some(ref l_mmap) = self.lengths {
                             let tl = u16::from_le_bytes(l_mmap[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap());
