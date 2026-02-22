@@ -213,3 +213,5 @@ $RECYCLE.BIN/
 # Linux
 .directory
 .Trash-*
+credentials/
+*.json

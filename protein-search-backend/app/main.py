@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.routers import search
+from app.routers import protein  # Add this import
 
 settings = get_settings()
 
@@ -29,7 +30,8 @@ app.add_middleware(
 )
 
 # Include routers
-app.include_router(search.router, prefix="/api/v1")
+app.include_router(search.router)
+app.include_router(protein.router)
 
 
 @app.get("/")

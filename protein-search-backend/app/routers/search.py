@@ -9,7 +9,7 @@ from app.utils.preprocessing import preprocess_query
 from typing import Optional
 
 router = APIRouter(
-    prefix="/search",
+    prefix="/api/v1/search",
     tags=["search"],
     responses={
         404: {"description": "Not found"},
