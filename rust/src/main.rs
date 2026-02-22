@@ -107,12 +107,22 @@ async fn main() -> Result<()> {
                         Err(e) => println!("Error listing GCS objects from {}: {}", gcs_bucket, e),
                     }
                 } else if input.starts_with("search ") {
-                    let parts: Vec<&str> = input[7..].split_whitespace().collect();
-                    if parts.is_empty() {
+                    let rest = input[7..].trim();
+                    if rest.is_empty() {
                         continue;
                     }
-                    let query = parts[0];
-                    let limit = parts.get(1).and_then(|s| s.parse::<usize>().ok());
+                    let parts: Vec<&str> = rest.split_whitespace().collect();
+                    let (query, limit_str) = if parts.len() > 1
+                        && parts.last().unwrap().parse::<usize>().is_ok()
+                    {
+                        (
+                            rest[..rest.len() - parts.last().unwrap().len()].trim(),
+                            Some(parts.last().unwrap()),
+                        )
+                    } else {
+                        (rest, None)
+                    };
+                    let limit = limit_str.and_then(|s| s.parse::<usize>().ok());
 
                     match WildcardSearcher::new(&root) {
                         Ok(ws) => {
@@ -132,13 +142,22 @@ async fn main() -> Result<()> {
                         Err(e) => println!("Error loading index from {}: {}", root, e),
                     }
                 } else if input.starts_with("rank ") {
-                    let parts: Vec<&str> = input[5..].split_whitespace().collect();
-                    if parts.is_empty() {
+                    let rest = input[5..].trim();
+                    if rest.is_empty() {
                         continue;
                     }
-                    let query = parts[0];
-                    let limit = parts
-                        .get(1)
+                    let parts: Vec<&str> = rest.split_whitespace().collect();
+                    let (query, limit_str) = if parts.len() > 1
+                        && parts.last().unwrap().parse::<usize>().is_ok()
+                    {
+                        (
+                            rest[..rest.len() - parts.last().unwrap().len()].trim(),
+                            Some(parts.last().unwrap()),
+                        )
+                    } else {
+                        (rest, None)
+                    };
+                    let limit = limit_str
                         .and_then(|s| s.parse::<usize>().ok())
                         .unwrap_or(10);
 
