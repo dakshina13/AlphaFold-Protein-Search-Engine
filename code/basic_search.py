@@ -3,7 +3,7 @@ import protein_search
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 
-INDEX_PATH = r"/home/pkolte/ed/ttds/ttdscw3/rust/index_1"
+INDEX_PATH = r"C:\\Users\\Sh\\OneDrive\\Desktop\\TTDS CW3\\protein_data\\new_index"
 
 
 def tokenize(query: str) -> list[str]:
@@ -26,9 +26,9 @@ def tokenize(query: str) -> list[str]:
             i += 1
             continue
 
-        # grouping parens (but NOT the parens inside a #k(...) — those are
+        # grouping parens and boolean operators (but NOT the parens inside a #k(...) — those are
         # consumed together with the proximity token below)
-        if ch in ('(', ')'):
+        if ch in ('(', ')', '&', '|', '!'):
             tokens.append(ch)
             i += 1
             continue
@@ -43,8 +43,8 @@ def tokenize(query: str) -> list[str]:
             else:
                 raise SyntaxError(f"Malformed proximity token at position {i}: {query[i:]}")
 
-        # any other contiguous non-space, non-paren run -> operator or bare term
-        match = re.match(r'[^\s()#]+', query[i:])
+        # any other contiguous non-space, non-paren, non-operator run -> bare term
+        match = re.match(r'[^\s()#&|!]+', query[i:])
         if match:
             tokens.append(match.group(0))
             i += match.end()
@@ -76,14 +76,14 @@ class BinOp:
 
 
 # Precedence (lowest → highest):
-#   OR
-#   AND / AND NOT    (AND NOT is a single combined operator, NOT is not valid alone)
+#   |  (OR)
+#   &  (AND) / !  (AND NOT)
 #   ( … )           (grouping)
 #   term / #k()     (atoms)
 #
 # Grammar:
-#   expr      → and_expr ( 'or' and_expr )*
-#   and_expr  → atom ( ('and' ['not'] | ε) atom )*   ← juxtaposition = implicit AND
+#   expr      → and_expr ( '|' and_expr )*
+#   and_expr  → atom ( ('&' | '!' | ε) atom )*   ← '!' = AND NOT, juxtaposition = implicit AND
 #   atom      → '(' expr ')' | TERM | PROXIMITY
 
 class Parser:
@@ -115,24 +115,33 @@ class Parser:
         return tree
 
     def expr(self):
-        """OR level (lowest precedence binary op)."""
+        """| (OR) level — lowest precedence binary op."""
         left = self.and_expr()
-        while self.peek() and self.peek().lower() == 'or':
-            self.advance()                      # consume 'or'
+        while self.peek() and self.peek() == '|':
+            self.advance()                      # consume '|'
             right = self.and_expr()
             left = BinOp('or', left, right)
         return left
 
     def and_expr(self):
-        """AND / AND NOT level.  NOT is only valid directly after AND."""
+        """& (AND) / ! (AND NOT) level. Juxtaposed atoms are implicit AND."""
         left = self.atom()
-        while self.peek() and self.peek().lower() == 'and':
-            self.advance()                      # consume 'and'
-            is_not = self.peek() and self.peek().lower() == 'not'
-            if is_not:
-                self.advance()                  # consume 'not'
-            right = self.atom()
-            op = 'and_not' if is_not else 'and'
+        while True:
+            t = self.peek()
+            if t is None or t == ')' or t == '|':
+                break
+            if t == '&':
+                self.advance()                  # consume '&'
+                right = self.atom()
+                op = 'and'
+            elif t == '!':
+                self.advance()                  # consume '!'
+                right = self.atom()
+                op = 'and_not'
+            else:
+                # implicit AND: juxtaposed term, proximity, or '('
+                right = self.atom()
+                op = 'and'
             left = BinOp(op, left, right)
         return left
 
@@ -154,10 +163,9 @@ class Parser:
             self.advance()
             return Term(token)
 
-        # bare term (protein sequence, keyword, …)
-        # reject stray operators / NOT in term position
-        if token.lower() in ('and', 'or', 'not', ')'):
-            raise SyntaxError(f"Unexpected operator/token in term position: '{token}'")
+        # reject stray operators in term position
+        if token in ('&', '|', '!', ')'):
+            raise SyntaxError(f"Unexpected operator in term position: '{token}'")
 
         self.advance()
         return Term(token)
@@ -248,7 +256,7 @@ def expand_proximity_to_wildcards(term1: str, term2: str, k: int) -> list[str]:
     return list(dict.fromkeys(patterns))  # deduplicate, preserve order
 
 
-def proximity_via_wildcards(term1: str, term2: str, k: int) -> list:
+def proximity_via_wildcards(term1: str, term2: str, k: int, limit=None) -> list:
     """
     Evaluate #k(term1 term2) by:
       1. Expanding into 2*(k+1) wildcard patterns (all gap sizes 0..k, both orderings).
@@ -258,7 +266,7 @@ def proximity_via_wildcards(term1: str, term2: str, k: int) -> list:
     patterns = expand_proximity_to_wildcards(term1, term2, k)
 
     with ThreadPoolExecutor() as ex:
-        results = list(ex.map(lambda p: protein_search.search(INDEX_PATH, p), patterns))
+        results = list(ex.map(lambda p: protein_search.search(INDEX_PATH, p, limit=limit), patterns))
 
     combined: set[int] = set()
     for r in results:
@@ -266,7 +274,7 @@ def proximity_via_wildcards(term1: str, term2: str, k: int) -> list:
     return sorted(combined)
 
 
-def evaluate(node):
+def evaluate(node, limit=None):
     """Recursively evaluates the AST node and returns a sorted list of matching doc IDs."""
 
     if isinstance(node, Term):
@@ -281,16 +289,16 @@ def evaluate(node):
             k = int(match.group(1))
             term1 = match.group(2)
             term2 = match.group(3)
-            return proximity_via_wildcards(term1, term2, k)
+            return proximity_via_wildcards(term1, term2, k, limit=limit)
 
         # bare protein sequence
-        return protein_search.search(INDEX_PATH, value)
+        return protein_search.search(INDEX_PATH, value, limit=limit)
 
     elif isinstance(node, BinOp):
         with ThreadPoolExecutor(max_workers=2) as ex:
             # parallel evaluation of left and right subtrees to utilize multiple CPU cores for potentially expensive operations
-            f_left  = ex.submit(evaluate, node.left)
-            f_right = ex.submit(evaluate, node.right)
+            f_left  = ex.submit(evaluate, node.left, limit=limit)
+            f_right = ex.submit(evaluate, node.right, limit=limit)
             postings_1 = f_left.result()
             postings_2 = f_right.result()
 
@@ -307,23 +315,23 @@ def evaluate(node):
 
 
 def insert_implicit_and(tokens: list[str]) -> list[str]:
-    """Insert AND between two adjacent tokens that are both terms/groups."""
+    """Insert & between two adjacent tokens that are both terms/groups."""
     result = []
-    ops = {'and', 'or', 'not'}
+    ops = {'&', '|', '!'}
     for i, tok in enumerate(tokens):
         result.append(tok)
         if i + 1 < len(tokens):
             nxt = tokens[i + 1]
-            if tok.lower() not in ops and tok != '(' \
-               and nxt.lower() not in ops and nxt != ')':
-                result.append('AND')
+            if tok not in ops and tok != '(' \
+               and nxt not in ops and nxt != ')':
+                result.append('&')
     return result
 
 
-def evaluate_query(query):
+def evaluate_boolean(query, limit=None):
     tokens = insert_implicit_and(tokenize(query))
     tree = Parser(tokens).parse()
-    return evaluate(tree)
+    return evaluate(tree, limit=limit)
 
 
 if __name__ == '__main__':
@@ -346,13 +354,13 @@ if __name__ == '__main__':
         ("implicit AND five terms",     "MK AL GP ST VK"),
 
         # ── explicit boolean operators ────────────────────────────────────────
-        ("explicit AND",                "MK AND AL"),
-        ("OR",                          "MK OR AL"),
-        ("AND NOT",                     "MK AND NOT AL"),
+        ("explicit AND (&)",            "MK & AL"),
+        ("OR (|)",                      "MK | AL"),
+        ("AND NOT (!)",                 "MK ! AL"),
 
         # ── parallelisation stress ────────────────────────────────────────────
-        ("same term OR itself",         "M OR M"),       # both subtrees run in parallel, result == M
-        ("same term AND itself",        "M AND M"),      # result should equal single M
+        ("same term OR itself",         "M | M"),        # both subtrees run in parallel, result == M
+        ("same term AND itself",        "M & M"),        # result should equal single M
 
         # ── proximity ─────────────────────────────────────────────────────────
         ("proximity k=2",               "#2(MK AL)"),
@@ -361,16 +369,17 @@ if __name__ == '__main__':
         ("proximity very large k",      "#30(MK AL)"),   # 62 patterns, stresses thread pool
 
         # ── nesting & parentheses ─────────────────────────────────────────────
-        ("parenthesised OR then AND",   "(MK OR AL) AND GP"),
-        ("deeply nested",               "((MK OR AL) AND (GP OR ST)) AND VK"),
-        ("implicit AND with parens",    "MK (AL OR GP) ST"),
-        ("complex mixed",               "((MK OR AL) AND NOT GP) OR (ST AND VK)"),
+        ("parenthesised OR then AND",   "(MK | AL) & GP"),
+        ("de-composed to check correctness parenthesised OR then AND",   "MK & GP | AL & GP"),
+        ("deeply nested",               "((MK | AL) & (GP | ST)) & VK"),
+        ("implicit AND with parens",    "MK (AL | GP) ST"),
+        ("complex mixed",               "((MK | AL) ! GP) | (ST & VK)"),
 
         # ── adversarial / edge cases ──────────────────────────────────────────
         ("empty query",                 ""),             # expect SyntaxError
-        ("mismatched paren",            "(MK AND AL"),   # expect SyntaxError
-        ("bare NOT",                    "NOT MK"),       # NOT only valid after AND
-        ("operator as only token",      "AND"),          # expect SyntaxError
+        ("mismatched paren",            "(MK & AL"),     # expect SyntaxError
+        ("stray operator",              "| MK"),         # expect SyntaxError
+        ("operator as only token",      "&"),            # expect SyntaxError
     ]
 
     print(f"{'TIME':>8}  {'RESULTS':>10}  LABEL  (query)")
@@ -378,7 +387,7 @@ if __name__ == '__main__':
     for label, query in tests:
         try:
             t = -time.perf_counter()
-            result = evaluate_query(query)
+            result = evaluate_boolean(query)
             t += time.perf_counter()
             print(f"{t:7.3f}s  {len(result):>10}  {label}  ({query!r})")
         except Exception as e:
