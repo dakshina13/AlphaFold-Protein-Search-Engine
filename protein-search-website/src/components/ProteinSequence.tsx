@@ -17,21 +17,30 @@ const ProteinSequence: React.FC<ProteinSequence> = ({
   // Find all match positions if query is provided
   const matchPositions = new Set<number>();
   if (highlightQuery && highlightQuery.length > 0) {
-    const upperQuery = highlightQuery.toUpperCase();
+    // Extract alphabetic sequences from the query (splits on non-alphabetic chars)
+    const alphabeticParts = highlightQuery
+      .split(/[^A-Za-z]+/)
+      .filter(part => part.length > 0)
+      .map(part => part.toUpperCase());
+
     const upperSequence = sequence.toUpperCase();
-    let startIndex = 0;
 
-    while (startIndex < upperSequence.length) {
-      const foundIndex = upperSequence.indexOf(upperQuery, startIndex);
-      if (foundIndex === -1) break;
+    // Find matches for each alphabetic part
+    alphabeticParts.forEach(searchTerm => {
+      let startIndex = 0;
 
-      // Mark all positions in this match
-      for (let i = 0; i < upperQuery.length; i++) {
-        matchPositions.add(foundIndex + i);
+      while (startIndex < upperSequence.length) {
+        const foundIndex = upperSequence.indexOf(searchTerm, startIndex);
+        if (foundIndex === -1) break;
+
+        // Mark all positions in this match
+        for (let i = 0; i < searchTerm.length; i++) {
+          matchPositions.add(foundIndex + i);
+        }
+
+        startIndex = foundIndex + 1;
       }
-
-      startIndex = foundIndex + 1;
-    }
+    });
   }
 
   const rows: Array<{

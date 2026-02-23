@@ -1,21 +1,29 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import './Home.css';
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import "./Home.css";
 
 const Home: React.FC = () => {
   const navigate = useNavigate();
-  const [sequenceQuery, setSequenceQuery] = useState('');
-  const [metadataQuery, setMetadataQuery] = useState('');
-  const [minLength, setMinLength] = useState(0);
-  const [maxLength, setMaxLength] = useState(5000);
+  const [sequenceQuery, setSequenceQuery] = useState("");
+  const [metadataQuery, setMetadataQuery] = useState("");
+
+  const MIN_PROTEIN_LENGTH = 15;
+  const MAX_PROTEIN_LENGTH = 2650;
+
+  const [minLength, setMinLength] = useState(MIN_PROTEIN_LENGTH);
+  const [maxLength, setMaxLength] = useState(MAX_PROTEIN_LENGTH);
+  const [isRankedSearch, setIsRankedSearch] = useState(false);
+  const [limit, setLimit] = useState(10);
 
   const handleSearch = () => {
     // Build search parameters
     const params = new URLSearchParams();
-    if (sequenceQuery) params.append('sequence', sequenceQuery);
-    if (metadataQuery) params.append('metadata', metadataQuery);
-    params.append('minLength', minLength.toString());
-    params.append('maxLength', maxLength.toString());
+    if (sequenceQuery) params.append("sequence", sequenceQuery);
+    if (metadataQuery) params.append("metadata", metadataQuery);
+    params.append("minLength", minLength.toString());
+    params.append("maxLength", maxLength.toString());
+    params.append("ranked", isRankedSearch.toString());
+    params.append("limit", limit.toString());
 
     // Navigate to search results (adjust route as needed)
     navigate(`/search?${params.toString()}`);
@@ -26,7 +34,9 @@ const Home: React.FC = () => {
       <header className="home-header">
         <div className="header-content">
           <h1>Protein Search</h1>
-          <p className="subtitle">Search and explore protein structures from AlphaFold database</p>
+          <p className="subtitle">
+            Search and explore protein structures from AlphaFold database
+          </p>
         </div>
       </header>
 
@@ -36,11 +46,43 @@ const Home: React.FC = () => {
             <h2>Search Parameters</h2>
 
             <div className="input-group">
+              <label className="input-label">Search Mode</label>
+              <p className="input-description">
+                Choose between normal search or ranked search with relevance
+                scoring
+              </p>
+              <div
+                className={`toggle-container ${isRankedSearch ? "ranked" : ""}`}
+                onClick={() => setIsRankedSearch(!isRankedSearch)}
+              >
+                <button
+                  className={`toggle-option ${!isRankedSearch ? "active" : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsRankedSearch(false);
+                  }}
+                >
+                  Normal Search
+                </button>
+                <button
+                  className={`toggle-option ${isRankedSearch ? "active" : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsRankedSearch(true);
+                  }}
+                >
+                  Ranked Search
+                </button>
+              </div>
+            </div>
+
+            <div className="input-group">
               <label htmlFor="sequence-search" className="input-label">
                 Sequence Search
               </label>
               <p className="input-description">
-                Enter amino acid sequence or pattern to search within protein sequences
+                Enter amino acid sequence or pattern to search within protein
+                sequences
               </p>
               <input
                 id="sequence-search"
@@ -70,35 +112,34 @@ const Home: React.FC = () => {
             </div>
 
             <div className="input-group">
-              <label className="input-label">
-                Protein Length Filter
-              </label>
+              <label className="input-label">Protein Length Filter</label>
               <p className="input-description">
-                Filter proteins by sequence length (number of amino acid residues)
+                Filter proteins by sequence length (number of amino acid
+                residues)
               </p>
               <div className="slider-container">
                 <div className="slider-values">
                   <span className="slider-value">
-                    Min: <strong>{minLength}</strong> residues
+                    Min: <strong>{minLength}</strong> Amino Acids
                   </span>
                   <span className="slider-value">
-                    Max: <strong>{maxLength}</strong> residues
+                    Max: <strong>{maxLength}</strong> Amino Acids
                   </span>
                 </div>
                 <div className="slider-wrapper">
                   <div className="slider-track">
-                    <div 
+                    <div
                       className="slider-range"
                       style={{
-                        left: `${(minLength / 5000) * 100}%`,
-                        width: `${((maxLength - minLength) / 5000) * 100}%`
+                        left: `${(minLength / MAX_PROTEIN_LENGTH) * 100}%`,
+                        width: `${((maxLength - minLength) / MAX_PROTEIN_LENGTH) * 100}%`,
                       }}
                     />
                   </div>
                   <input
                     type="range"
-                    min="0"
-                    max="5000"
+                    min={MIN_PROTEIN_LENGTH}
+                    max={MAX_PROTEIN_LENGTH}
                     value={minLength}
                     onChange={(e) => {
                       const val = parseInt(e.target.value);
@@ -109,8 +150,8 @@ const Home: React.FC = () => {
                   />
                   <input
                     type="range"
-                    min="0"
-                    max="5000"
+                    min={MIN_PROTEIN_LENGTH}
+                    max={MAX_PROTEIN_LENGTH}
                     value={maxLength}
                     onChange={(e) => {
                       const val = parseInt(e.target.value);
@@ -123,10 +164,28 @@ const Home: React.FC = () => {
               </div>
             </div>
 
-            <button 
-              className="search-button"
-              onClick={handleSearch}
-            >
+            <div className="input-group">
+              <label htmlFor="limit-select" className="input-label">
+                Results Limit
+              </label>
+              <p className="input-description">
+                Maximum number of results to return
+              </p>
+              <select
+                id="limit-select"
+                className="search-input limit-select"
+                value={limit}
+                onChange={(e) => setLimit(parseInt(e.target.value))}
+              >
+                <option value={10}>10 results</option>
+                <option value={20}>20 results</option>
+                <option value={50}>50 results</option>
+                <option value={100}>100 results</option>
+                <option value={1000}>1000 results</option>
+              </select>
+            </div>
+
+            <button className="search-button" onClick={handleSearch}>
               🔍 Search Proteins
             </button>
           </div>

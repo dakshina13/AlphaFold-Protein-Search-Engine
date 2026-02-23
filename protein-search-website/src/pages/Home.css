@@ -90,6 +90,30 @@
   box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
 }
 
+.search-input:focus {
+  outline: none;
+  border-color: #667eea;
+  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+}
+
+.limit-select {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+  cursor: pointer;
+  background-color: white;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23667eea' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  padding-right: 3rem;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+}
+
+.limit-select:focus {
+  border-color: #667eea;
+  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+}
+
 .slider-container {
   padding: 1rem 0;
 }
@@ -250,4 +274,69 @@
   .search-section h2 {
     font-size: 1.5rem;
   }
+}
+
+/* Replace the existing toggle styles with these */
+.toggle-container {
+  position: relative;
+  display: inline-flex;
+  background-color: #e0e0e0;
+  border-radius: 25px;
+  padding: 4px;
+  margin-top: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-option {
+  position: relative;
+  padding: 10px 24px;
+  border: none;
+  background-color: transparent;
+  color: #666;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.3s ease;
+  min-width: 140px;
+  z-index: 2;
+  text-align: center;
+}
+
+.toggle-option.active {
+  color: white;
+  font-weight: 600;
+}
+
+.toggle-container::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  height: calc(100% - 8px);
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  border-radius: 21px;
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  z-index: 1;
+  box-shadow: 0 2px 8px rgba(102, 126, 234, 0.4);
+}
+
+.toggle-container.ranked::before {
+  transform: translateX(calc(100% + 4px));
+}
+
+.toggle-option:not(.active) {
+  color: #666;
+  background-color: transparent !important;
+}
+
+.toggle-option:hover:not(.active) {
+  color: #000000;
+  background-color: transparent !important;
+}
+
+.toggle-option.active:hover {
+  color: #ffffff;
+  background-color: transparent !important;
 }

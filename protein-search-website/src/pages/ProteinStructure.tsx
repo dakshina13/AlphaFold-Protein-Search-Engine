@@ -330,15 +330,31 @@ const ProteinStructure: React.FC = () => {
                 <code className="search-query-text">{searchQuery}</code>
                 <span className="search-info-matches">
                   {(() => {
-                    const upperQuery = searchQuery.toUpperCase();
-                    const upperSequence = metadata.sequence?.toUpperCase() || '';
-                    let count = 0;
-                    let pos = 0;
-                    while ((pos = upperSequence.indexOf(upperQuery, pos)) !== -1) {
-                      count++;
-                      pos++;
-                    }
-                    return count > 0 ? `(${count} match${count !== 1 ? 'es' : ''} found)` : '(no matches found)';
+                    // Extract alphabetic sequences from the query
+                    const alphabeticParts = searchQuery
+                      .split(/[^A-Za-z]+/)
+                      .filter((part) => part.length > 0)
+                      .map((part) => part.toUpperCase());
+
+                    if (alphabeticParts.length === 0)
+                      return "(no valid search terms)";
+
+                    const upperSequence =
+                      metadata.sequence?.toUpperCase() || "";
+                    let totalMatches = 0;
+
+                    // Count matches for each alphabetic part
+                    alphabeticParts.forEach((part) => {
+                      let pos = 0;
+                      while ((pos = upperSequence.indexOf(part, pos)) !== -1) {
+                        totalMatches++;
+                        pos++;
+                      }
+                    });
+
+                    return totalMatches > 0
+                      ? `(${totalMatches} match${totalMatches !== 1 ? "es" : ""} found)`
+                      : "(no matches found)";
                   })()}
                 </span>
               </div>
