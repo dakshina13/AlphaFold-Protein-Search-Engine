@@ -7,6 +7,7 @@ from constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS
 NAME_TO_TAXID_FILE = path.join(MAPS_PATH, "map_name_to_taxid.csv")
 TAXID_FILE = path.join(MAPS_PATH, "map_taxid.bin")
 LENGTHS_FILE = path.join(MAPS_PATH, "lengths_1.bin")
+INFTY = 2147483647
 
 user_input = ""
 print("""
@@ -29,8 +30,44 @@ filter_enabled = False
 is_name: bool = False
 filter_name = ""
 min_len = 0
-max_len = 50000
+max_len = INFTY
 limit = MAX_PROTEINS
+
+def search(query: str, min_len: int = 0, max_len: int = INFTY, filter_str: str = "", limit = INFTY) -> list:
+    result = boolean_query(query, limit)
+    if len(filter_str) > 0:
+        try:
+            taxid = int(filter_str)
+            result = filter_results_by_taxid(result, taxid, TAXID_FILE)
+
+        except ValueError:
+            result = filter_results_by_species_name(result, filter_str, NAME_TO_TAXID_FILE, TAXID_FILE)
+
+    if min_len > 0 or max_len < INFTY:
+        result = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE)
+
+    return result
+
+def rank(query: str, min_len: int = 0, max_len: int = INFTY, filter_str: str = "", limit = INFTY) -> list:
+    aux = rank_query(query, limit)
+    aux.sort(key=lambda x: x[0])
+
+    result = [x[0] for x in aux]
+    rank = [x[1] for x in aux]
+
+    if len(filter_str) > 0:
+        try:
+            taxid = int(filter_str)
+            result, rank = filter_results_by_taxid(result, taxid, TAXID_FILE, rank)
+        except ValueError:
+            result, rank = filter_results_by_species_name(result, filter_str, NAME_TO_TAXID_FILE, TAXID_FILE, rank)
+
+    if min_len > 0 or max_len < INFTY:
+        result, rank = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE, rank)
+    
+    aux = [(result[i], rank[i]) for i in range(len(result))]
+    aux.sort(key=lambda x: x[1], reverse=True)
+    return aux
 
 while user_input != "exit":
     user_input = input()
@@ -89,44 +126,18 @@ while user_input != "exit":
             continue
 
         case "unset_max_len":
-            max_len = 50000
+            max_len = INFTY
             print(f"Displaying results with protein chain length in [{min_len}, {max_len}].\n")
             continue
 
         case "query":
-            result = boolean_query(" ".join(split_input[1:]), limit)
-            if filter_enabled:
-                if is_name:
-                    result = filter_results_by_species_name(result, filter_name, NAME_TO_TAXID_FILE, TAXID_FILE)
-                else:
-                    result = filter_results_by_taxid(result, filter_name, TAXID_FILE)
-
-            if min_len > 0 or max_len < 50000:
-                result = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE)
-            
-            show_results(result)
+            query = " ".join(split_input[1:])
+            show_results(search(query, min_len, max_len, str(filter_name), limit))
             print("")
 
         case "rank":
-            aux = rank_query(" ".join(split_input[1:]), limit)
-            aux.sort(key=lambda x: x[0])
-
-            result = [x[0] for x in aux]
-            rank = [x[1] for x in aux]
-
-            if filter_enabled:
-                if is_name:
-                    result, rank = filter_results_by_species_name(result, filter_name, NAME_TO_TAXID_FILE, TAXID_FILE, rank)
-                else:
-                    result, rank = filter_results_by_taxid(result, filter_name, TAXID_FILE, rank)
-
-            if min_len > 0 or max_len < 50000:
-                result, rank = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE, rank)
-            
-            aux = [(result[i], rank[i]) for i in range(len(result))]
-            aux.sort(key=lambda x: x[1])
-
-            show_results(result)
+            query = " ".join(split_input[1:])
+            show_results(rank(query, min_len, max_len, str(filter_name), limit))
             print("")
 
         case _:

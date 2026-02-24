@@ -1,6 +1,7 @@
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::exceptions::PyIOError;
 use pyo3::prelude::*;
+use std::fmt::Error;
 
 pub mod engine;
 pub mod len_filter;
@@ -38,7 +39,7 @@ fn filter_by_length(
         Ok(result) => Ok(result), // PyO3 automatically converts Vec<u32> into a Python List
         Err(e) => Err(PyIOError::new_err(e.to_string())),
     }
-    .map_err(to_pyerr)
+    .map_err(|arg0: pyo3::PyErr| to_pyerr(Error.into()))
 }
 
 #[pyfunction]
