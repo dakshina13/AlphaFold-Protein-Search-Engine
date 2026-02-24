@@ -230,6 +230,14 @@ pub struct WildcardSearcher {
     lengths: Option<Mmap>,
 }
 
+#[derive(Debug)]
+enum BooleanExpr {
+    Pattern(String),
+    And(Box<BooleanExpr>, Box<BooleanExpr>),
+    Or(Box<BooleanExpr>, Box<BooleanExpr>),
+    AndNot(Box<BooleanExpr>, Box<BooleanExpr>),
+}
+
 impl WildcardSearcher {
     pub fn new(root: &str) -> Result<Self> {
         let lp = Path::new(root).join("lengths.bin");
@@ -245,6 +253,159 @@ impl WildcardSearcher {
             s4: NgramSearcher::new("fourgram", root)?,
             lengths,
         })
+    }
+
+    fn tokenize(query: &str) -> Vec<String> {
+        let mut tokens = Vec::new();
+        let mut chars = query.chars().peekable();
+        while let Some(&c) = chars.peek() {
+            match c {
+                '&' | '|' | '~' | '(' | ')' => {
+                    tokens.push(c.to_string());
+                    chars.next();
+                }
+                ' ' | '\t' | '\r' | '\n' => {
+                    chars.next();
+                }
+                _ => {
+                    let mut s = String::new();
+                    while let Some(&nc) = chars.peek() {
+                        if "&|~() ".contains(nc) {
+                            break;
+                        }
+                        s.push(nc);
+                        chars.next();
+                    }
+                    if !s.is_empty() {
+                        tokens.push(s);
+                    }
+                }
+            }
+        }
+        tokens
+    }
+
+    fn parse_expr(tokens: &[String], pos: &mut usize) -> Result<BooleanExpr> {
+        let mut node = Self::parse_term(tokens, pos)?;
+        while *pos < tokens.len() && tokens[*pos] == "|" {
+            *pos += 1;
+            let right = Self::parse_term(tokens, pos)?;
+            node = BooleanExpr::Or(Box::new(node), Box::new(right));
+        }
+        Ok(node)
+    }
+
+    fn parse_term(tokens: &[String], pos: &mut usize) -> Result<BooleanExpr> {
+        let mut node = Self::parse_factor(tokens, pos)?;
+        while *pos < tokens.len() && (tokens[*pos] == "&" || tokens[*pos] == "~") {
+            let op = tokens[*pos].clone();
+            *pos += 1;
+            let right = Self::parse_factor(tokens, pos)?;
+            if op == "&" {
+                node = BooleanExpr::And(Box::new(node), Box::new(right));
+            } else {
+                node = BooleanExpr::AndNot(Box::new(node), Box::new(right));
+            }
+        }
+        Ok(node)
+    }
+
+    fn parse_factor(tokens: &[String], pos: &mut usize) -> Result<BooleanExpr> {
+        if *pos < tokens.len() && tokens[*pos] == "(" {
+            *pos += 1;
+            let node = Self::parse_expr(tokens, pos)?;
+            if *pos < tokens.len() && tokens[*pos] == ")" {
+                *pos += 1;
+                Ok(node)
+            } else {
+                Err(anyhow::anyhow!("Missing closing parenthesis"))
+            }
+        } else if *pos < tokens.len() {
+            let s = tokens[*pos].clone();
+            *pos += 1;
+            Ok(BooleanExpr::Pattern(s))
+        } else {
+            Err(anyhow::anyhow!("Unexpected end of query"))
+        }
+    }
+
+    fn evaluate(&self, expr: &BooleanExpr) -> Result<Vec<u64>> {
+        match expr {
+            BooleanExpr::Pattern(p) => self.search_internal(p, None),
+            BooleanExpr::And(l, r) => {
+                let left = self.evaluate(l)?;
+                let right = self.evaluate(r)?;
+                Ok(Self::intersect(&left, &right))
+            }
+            BooleanExpr::Or(l, r) => {
+                let left = self.evaluate(l)?;
+                let right = self.evaluate(r)?;
+                Ok(Self::union(&left, &right))
+            }
+            BooleanExpr::AndNot(l, r) => {
+                let left = self.evaluate(l)?;
+                let right = self.evaluate(r)?;
+                Ok(Self::difference(&left, &right))
+            }
+        }
+    }
+
+    fn intersect(a: &[u64], b: &[u64]) -> Vec<u64> {
+        let mut res = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() && j < b.len() {
+            if a[i] == b[j] {
+                res.push(a[i]);
+                i += 1;
+                j += 1;
+            } else if a[i] < b[j] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        res
+    }
+
+    fn union(a: &[u64], b: &[u64]) -> Vec<u64> {
+        let mut res = Vec::with_capacity(a.len() + b.len());
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() || j < b.len() {
+            if i < a.len() && (j == b.len() || a[i] < b[j]) {
+                res.push(a[i]);
+                i += 1;
+            } else if j < b.len() && (i == a.len() || b[j] < a[i]) {
+                res.push(b[j]);
+                j += 1;
+            } else {
+                res.push(a[i]);
+                i += 1;
+                j += 1;
+            }
+        }
+        res
+    }
+
+    fn difference(a: &[u64], b: &[u64]) -> Vec<u64> {
+        let mut res = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() {
+            if j < b.len() {
+                if a[i] == b[j] {
+                    i += 1;
+                    j += 1;
+                } else if a[i] < b[j] {
+                    res.push(a[i]);
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            } else {
+                res.push(a[i]);
+                i += 1;
+            }
+        }
+        res
     }
 
     fn parse_to_segments(q: &str) -> (Vec<String>, Vec<i32>, Vec<bool>, usize, bool) {
@@ -340,6 +501,22 @@ impl WildcardSearcher {
     }
 
     pub fn search(&self, query: &str, limit: Option<usize>) -> Result<Vec<u64>> {
+        let q = query.trim();
+        if q.contains('&') || q.contains('|') || q.contains('~') || q.contains('(') {
+            let tokens = Self::tokenize(q);
+            let mut pos = 0;
+            let expr = Self::parse_expr(&tokens, &mut pos)?;
+            let mut res = self.evaluate(&expr)?;
+            if let Some(l) = limit {
+                res.truncate(l);
+            }
+            Ok(res)
+        } else {
+            self.search_internal(q, limit)
+        }
+    }
+
+    fn search_internal(&self, query: &str, limit: Option<usize>) -> Result<Vec<u64>> {
         let mut q = query.trim();
         let starts_with_anchor = q.starts_with('^');
         if starts_with_anchor {
@@ -401,81 +578,79 @@ impl WildcardSearcher {
 
         (0..num_threads)
             .into_par_iter()
-            .for_each_with(tx, |tx, thread_idx| {
+            .for_each_with(tx.clone(), |tx, thread_idx| {
                 let start_doc = thread_idx * chunk_size;
-                let end_doc = ((thread_idx + 1) * chunk_size).min(num_docs);
+            let end_doc = ((thread_idx + 1) * chunk_size).min(num_docs);
 
-                for doc_id in start_doc..end_doc {
-                    if m_count.load(AtomicOrdering::Relaxed) >= max_m {
+            for doc_id in start_doc..end_doc {
+                if m_count.load(AtomicOrdering::Relaxed) >= max_m {
+                    break;
+                }
+
+                let id = doc_id as u64;
+                let mut pos_lists = Vec::with_capacity(segments.len());
+                let mut possible = true;
+                for i in 0..segments.len() {
+                    let pl = segment_positions[i].get_for_doc(id);
+                    if pl.is_empty() {
+                        possible = false;
                         break;
                     }
+                    pos_lists.push(pl);
+                }
+                if !possible {
+                    continue;
+                }
 
-                    let id = doc_id as u64;
-                    let mut pos_lists = Vec::with_capacity(segments.len());
-                    let mut possible = true;
-                    for i in 0..segments.len() {
-                        let pl = segment_positions[i].get_for_doc(id);
-                        if pl.is_empty() {
-                            possible = false;
-                            break;
+                if starts_with_anchor {
+                    if !is_var_gap[0] {
+                        if pos_lists[0].binary_search(&(min_gaps[0] as u16)).is_err() {
+                            continue;
                         }
-                        pos_lists.push(pl);
-                    }
-                    if !possible {
-                        continue;
-                    }
-
-                    if starts_with_anchor {
-                        if !is_var_gap[0] {
-                            if pos_lists[0].binary_search(&(min_gaps[0] as u16)).is_err() {
-                                continue;
-                            }
-                        } else {
-                            if *pos_lists[0].last().unwrap() < min_gaps[0] as u16 {
-                                continue;
-                            }
-                        }
-                    }
-
-                    if Self::check_match(0, 0, &segments, &pos_lists, &min_gaps, &is_var_gap) {
-                        if ends_with_anchor {
-                            if let Some(ref l_mmap) = self.lengths {
-                                let tl = u16::from_le_bytes(
-                                    l_mmap[(id as usize * 2)..(id as usize * 2 + 2)]
-                                        .try_into()
-                                        .unwrap(),
-                                );
-                                let mut found_end = false;
-                                for &p_last in *pos_lists.last().unwrap() {
-                                    let last_end = p_last + segments.last().unwrap().len() as u16;
-                                    if trailing_cv {
-                                        if tl >= last_end + trailing_cg as u16 {
-                                            found_end = true;
-                                            break;
-                                        }
-                                    } else {
-                                        if tl == last_end + trailing_cg as u16 {
-                                            found_end = true;
-                                            break;
-                                        }
-                                    }
-                                }
-                                if !found_end {
-                                    continue;
-                                }
-                            }
-                        }
-                        if m_count.fetch_add(1, AtomicOrdering::Relaxed) < max_m {
-                            let _ = tx.send(id);
+                    } else {
+                        if *pos_lists[0].last().unwrap() < min_gaps[0] as u16 {
+                            continue;
                         }
                     }
                 }
-            });
 
-        let mut res = Vec::new();
-        while let Ok(id) = rx.try_recv() {
-            res.push(id);
-        }
+                if Self::check_match(0, 0, &segments, &pos_lists, &min_gaps, &is_var_gap) {
+                    if ends_with_anchor {
+                        if let Some(ref l_mmap) = self.lengths {
+                            let tl = u16::from_le_bytes(
+                                l_mmap[(id as usize * 2)..(id as usize * 2 + 2)]
+                                    .try_into()
+                                    .unwrap(),
+                            );
+                            let mut found_end = false;
+                            for &p_last in *pos_lists.last().unwrap() {
+                                let last_end = p_last + segments.last().unwrap().len() as u16;
+                                if trailing_cv {
+                                    if tl >= last_end + trailing_cg as u16 {
+                                        found_end = true;
+                                        break;
+                                    }
+                                } else {
+                                    if tl == last_end + trailing_cg as u16 {
+                                        found_end = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if !found_end {
+                                continue;
+                            }
+                        }
+                    }
+                    if m_count.fetch_add(1, AtomicOrdering::Relaxed) < max_m {
+                        let _ = tx.send(id);
+                    }
+                }
+            }
+        });
+
+        drop(tx);
+        let mut res: Vec<u64> = rx.into_iter().collect();
         res.sort_unstable();
         res.dedup();
         if let Some(l) = limit {
@@ -484,12 +659,41 @@ impl WildcardSearcher {
         Ok(res)
     }
 
+    fn get_expr_segments(expr: &BooleanExpr, segments: &mut Vec<String>) {
+        match expr {
+            BooleanExpr::Pattern(p) => {
+                let (s, _, _, _, _) = Self::parse_to_segments(p);
+                segments.extend(s);
+            }
+            BooleanExpr::And(l, r) | BooleanExpr::Or(l, r) | BooleanExpr::AndNot(l, r) => {
+                Self::get_expr_segments(l, segments);
+                Self::get_expr_segments(r, segments);
+            }
+        }
+    }
+
     pub fn search_ranked(&self, query: &str, limit: usize) -> Result<Vec<(u64, f32)>> {
-        let matches = self.search(query, Some(1000000))?;
+        let q = query.trim();
+        let matches = self.search(q, Some(1000000))?;
         if matches.is_empty() {
             return Ok(Vec::new());
         }
-        let (segments, _, _, _, _) = Self::parse_to_segments(query);
+
+        let mut segments = Vec::new();
+        if q.contains('&') || q.contains('|') || q.contains('~') || q.contains('(') {
+            let tokens = Self::tokenize(q);
+            let mut pos = 0;
+            let expr = Self::parse_expr(&tokens, &mut pos)?;
+            Self::get_expr_segments(&expr, &mut segments);
+        } else {
+            let (s, _, _, _, _) = Self::parse_to_segments(q);
+            segments = s;
+        }
+
+        if segments.is_empty() {
+            return Ok(matches.into_iter().map(|id| (id, 1.0)).collect());
+        }
+
         let num_docs = self
             .lengths
             .as_ref()
