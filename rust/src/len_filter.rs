@@ -4,8 +4,8 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write, Result};
 use memmap2::MmapOptions;
 use rayon::prelude::*;
-use std::time::Instant;
 use std::convert::TryInto;
+//use std::time::Instant;
 
 
 /// Filters protein IDs using a memory-mapped file for zero-copy I/O routing.
@@ -17,18 +17,12 @@ pub fn filter_protein_ids_by_length_mmap(
 ) -> Result<Vec<u32>> {
     let file = File::open(index_file)?;
 
-    // 1. Memory-map the file. 
-    // This is marked `unsafe` in Rust because another process modifying the file 
-    // while we are reading it could cause a segmentation fault. If you control 
-    // the file, this is perfectly safe.
     let mmap = unsafe { MmapOptions::new().map(&file)? };
 
-    // Basic bounds check to ensure the file isn't empty
     if mmap.len() < 4 {
         return Ok(Vec::new());
     }
 
-    // 2. Read header directly from the mapped memory slice (zero-copy)
     let file_min = u16::from_le_bytes(mmap[0..2].try_into().unwrap());
     let file_max = u16::from_le_bytes(mmap[2..4].try_into().unwrap());
 
@@ -39,7 +33,6 @@ pub fn filter_protein_ids_by_length_mmap(
     let q_min = target_min.max(file_min);
     let q_max = target_max.min(file_max);
 
-    // 3. Read the counts array from the mapped memory
     let counts_len = (file_max as usize) - (file_min as usize) + 1;
     let counts_start = 4;
     let counts_end = counts_start + counts_len * 4;
@@ -50,9 +43,7 @@ pub fn filter_protein_ids_by_length_mmap(
     for i in 0..counts_len {
         let length = file_min as usize + i;
         let count_idx = counts_start + i * 4;
-        let count = u32::from_le_bytes(
-            mmap[count_idx..count_idx + 4].try_into().unwrap()
-        ) as u64;
+        let count = u32::from_le_bytes(mmap[count_idx..count_idx + 4].try_into().unwrap()) as u64;
 
         if length < q_min as usize {
             skip_count += count;
@@ -65,14 +56,10 @@ pub fn filter_protein_ids_by_length_mmap(
         return Ok(Vec::new());
     }
 
-    // 4. Define the exact byte slice of the target IDs in the mmap
-    // We haven't copied a single byte of data into our own application memory yet!
     let ids_start = counts_end + (skip_count as usize) * 4;
     let ids_end = ids_start + (match_count as usize) * 4;
     let target_bytes = &mmap[ids_start..ids_end];
 
-    // 5. Parse the targeted bytes to u32 and sort in PARALLEL
-    // We only allocate heap memory for the exact subset of IDs we need to process.
     let mut valid_ids: Vec<u32> = target_bytes
         .rchunks_exact(4)
         .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
@@ -80,7 +67,6 @@ pub fn filter_protein_ids_by_length_mmap(
 
     valid_ids.par_sort_unstable();
 
-    // 6. Intersect the lists in PARALLEL using binary search
     let result: Vec<u32> = input_ids
         .iter()
         .filter(|&&id| valid_ids.binary_search(&id).is_ok())
@@ -169,8 +155,9 @@ pub fn create_lengths_index_from_file(input_file: &str, output_file: &str) -> Re
     Ok(())
 }
 
+
 // Example usage
-fn main() -> Result<()> {
+fn test() -> Result<()> {
     // You can test the function here
     //create_lengths_index_from_file("../../maps/index_1-lengths.bin", "../../maps/lengths_1.bin")?;
     let index_file = "lengths.bin";

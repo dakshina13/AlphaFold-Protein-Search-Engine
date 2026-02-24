@@ -3,8 +3,8 @@ import protein_search
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 
-INDEX_PATH = r"/home/pkolte/ed/ttds/ttdscw3/rust/index_1"
-
+#INDEX_PATH = r"index_1"
+from constants import INDEX_PATH
 
 def tokenize(query: str) -> list[str]:
     """"Tokenizes input string into list of tokens:

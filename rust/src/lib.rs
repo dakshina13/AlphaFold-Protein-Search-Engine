@@ -1,7 +1,10 @@
 use pyo3::exceptions::PyRuntimeError;
+use pyo3::exceptions::PyIOError;
 use pyo3::prelude::*;
 
 pub mod engine;
+pub mod len_filter;
+use len_filter::filter_protein_ids_by_length_mmap;
 use engine::WildcardSearcher;
 
 fn to_pyerr(e: anyhow::Error) -> PyErr {
@@ -17,8 +20,24 @@ fn search(py: Python<'_>, index_root: &str, query: &str) -> PyResult<Vec<u64>> {
     .map_err(to_pyerr)
 }
 
+#[pyfunction]
+#[pyo3(name = "filter_by_length")]
+fn filter_by_length(
+    index_file: &str,
+    input_ids: Vec<u32>,
+    target_min: u16,
+    target_max: u16,
+) -> PyResult<Vec<u32>> {
+    // Call the core Rust logic
+    match filter_protein_ids_by_length_mmap(index_file, &input_ids, target_min, target_max) {
+        Ok(result) => Ok(result), // PyO3 automatically converts Vec<u32> into a Python List
+        Err(e) => Err(PyIOError::new_err(e.to_string())),
+    }
+}
+
 #[pymodule]
 fn protein_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(search, m)?)?;
+    m.add_function(wrap_pyfunction!(filter_by_length, m)?)?;
     Ok(())
 }

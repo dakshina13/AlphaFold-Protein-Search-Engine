@@ -4,16 +4,7 @@ import concurrent.futures
 from os import path
 from datetime import datetime, timedelta
 
-MAPS_DIR: str = "maps"
-MAX_PROTEINS: int = 214683829
-METADATA_COLUMNS: dict = {
-    "taxId": 0,
-    "organismScientificName": 1,
-    "entryId": 2,
-    "uniprotDescription": 3,
-    "uniprotStart": 4,
-    "uniprotSequence": 5,
-}
+from constants import MAPS_PATH as MAPS_DIR, MAX_PROTEINS, METADATA_COLUMNS
 
 
 def print_progress_bar(iteration, total, prefix='', suffix='', decimals=1, length=100, fill='█'):

@@ -7,6 +7,8 @@ index/**
 index
 rust/index/**
 maps/**
+index_**
+maps_**
 
 # rust
 **/rust/target/**
@@ -20,6 +22,8 @@ maps/**
 # auxiliary
 aas.txt
 **_rascunho**
+.trash/**
+
 # Keep data folder in protein-search-backend
 !protein-search-backend/data/
 
