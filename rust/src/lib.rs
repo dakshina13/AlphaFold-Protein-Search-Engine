@@ -38,11 +38,23 @@ fn filter_by_length(
         Ok(result) => Ok(result), // PyO3 automatically converts Vec<u32> into a Python List
         Err(e) => Err(PyIOError::new_err(e.to_string())),
     }
+    .map_err(to_pyerr)
+}
+
+#[pyfunction]
+#[pyo3(signature = (index_root, query, limit=10))]
+fn search_ranked(py: Python<'_>, index_root: &str, query: &str, limit: usize) -> PyResult<Vec<(u64, f32)>> {
+    py.allow_threads(|| -> anyhow::Result<Vec<(u64, f32)>> {
+        let ws = WildcardSearcher::new(index_root)?;
+        ws.search_ranked(query, limit)
+    })
+    .map_err(to_pyerr)
 }
 
 #[pymodule]
 fn protein_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(filter_by_length, m)?)?;
+    m.add_function(wrap_pyfunction!(search_ranked, m)?)?;
     Ok(())
 }
