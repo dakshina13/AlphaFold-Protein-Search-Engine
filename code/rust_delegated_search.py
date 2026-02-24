@@ -102,7 +102,7 @@ def preprocess_query(query):
     return ' '.join(result)
 
 
-def boolean_query(query: str, limit: int | None = None):
+def boolean_query(query: str, limit: int):
     """
     Evaluate a boolean query against the protein index.
     Python handles: implicit AND insertion, proximity expansion.
@@ -111,9 +111,18 @@ def boolean_query(query: str, limit: int | None = None):
     preprocessed = preprocess_query(query)
     return list(protein_search.search(INDEX_PATH, preprocessed, limit))
 
+def rank_query(query: str, limit: int ):
+    """
+    Evaluate a boolean query and return ranked results.
+    """
+    preprocessed = preprocess_query(query)
+    return list(protein_search.search_ranked(INDEX_PATH, preprocessed, limit))
+
 
 if __name__ == '__main__':
-    tests = [
+    print(rank_query("MVK & LL$", 10))
+
+    boolean_tests = [
         # ── basic terms ───────────────────────────────────────────────────────
         ("Arabic term/s",                 "السلام عليكم"),         # test unicode handling
         ("Limiting M", ""),
@@ -164,9 +173,10 @@ if __name__ == '__main__':
         ("Malformed query",             "(( AND AND)"),     
     ]
 
+
     print(f"{'TIME':>8}  {'RESULTS':>10}  LABEL  (query)")
     print("-" * 72)
-    for label, query in tests:
+    for label, query in boolean_tests:
         try:
             t = -time.perf_counter()
             result = boolean_query(query, limit=100)
