@@ -1,5 +1,5 @@
 from os import path
-from basic_search import evaluate_query
+from rust_delegated_search import boolean_query
 from filtering import filter_results_by_length, filter_results_by_species_name, filter_results_by_taxid, show_results
 
 from constants import MAPS_PATH, INDEX_PATH
@@ -17,10 +17,12 @@ print("""
       > unset_filter
       > unset_min_len
       > unset_max_len
-      > <query>
+      > query <query>
+      > rank <query>
       > exit
       """)
 
+is_ranked = False
 filter_enabled = False
 is_name: bool = False
 filter_name = ""
@@ -78,8 +80,8 @@ while user_input != "exit":
             print(f"Displaying results with protein chain length in [{min_len}, {max_len}].\n")
             continue
 
-        case _:
-            result = evaluate_query(user_input)
+        case "query":
+            result = boolean_query(" ".join(split_input[1:]))
             if filter_enabled:
                 if is_name:
                     result = filter_results_by_species_name(result, filter_name, NAME_TO_TAXID_FILE, TAXID_FILE)
@@ -91,4 +93,34 @@ while user_input != "exit":
             
             show_results(result)
             print("")
+
+        case "rank":
+            result = boolean_query(" ".join(split_input[1:]))
+            if filter_enabled:
+                if is_name:
+                    result = filter_results_by_species_name(result, filter_name, NAME_TO_TAXID_FILE, TAXID_FILE)
+                else:
+                    result = filter_results_by_taxid(result, filter_name, TAXID_FILE)
+
+            if min_len > 0 or max_len < 50000:
+                result = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE)
+            
+            show_results(result)
+            print("")
+
+        case _:
+            print("""Unknown command.
+                Options:
+                > set_filter <taxid|name>
+                > set_min_len <min_len>
+                > set_max_len <max_len>
+                > unset_filter
+                > unset_min_len
+                > unset_max_len
+                > query <query>s
+                > rank <query>
+                > exit
+                """)
+            continue
+
 

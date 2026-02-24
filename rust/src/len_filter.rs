@@ -5,7 +5,7 @@ use std::io::{BufReader, BufWriter, Read, Write, Result};
 use memmap2::MmapOptions;
 use rayon::prelude::*;
 use std::convert::TryInto;
-//use std::time::Instant;
+use std::time::Instant;
 
 
 /// Filters protein IDs using a memory-mapped file for zero-copy I/O routing.

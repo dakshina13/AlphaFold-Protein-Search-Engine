@@ -5,7 +5,7 @@ from google.cloud import storage
 from os import path
 from datetime import datetime, timedelta
 
-from constants import METADATA_COLUMNS, METADATA_FILE_COUNT, INDEX_PATH, MAPS_PATH, MAX_PROTEINS
+from constants import METADATA_FILE_COUNT, MAPS_PATH
 
 # Auxiliary/print functions
 def print_progress_bar(iteration, total, prefix='', suffix='', decimals=1, length=100, fill='█'):

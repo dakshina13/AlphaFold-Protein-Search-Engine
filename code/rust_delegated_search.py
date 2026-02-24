@@ -1,7 +1,7 @@
 import os, sys, re, time
 import protein_search
 
-INDEX_PATH = r"C:\\Users\\Sh\\OneDrive\\Desktop\\TTDS CW3\\protein_data\\new_index"
+from constants import INDEX_PATH
 
 
 def tokenize(query):
