@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     api_version: str = "v1"
     
     # CORS Configuration
-    allowed_origins: List[str] = ["http://localhost:3000"]
+    allowed_origins: List[str] = ["http://localhost:3000","https://protein-search-ttds.vercel.app"]
     
     # Google Cloud credentials path
     google_application_credentials: str = "credentials/gcp-service-account.json"
