@@ -1,4 +1,4 @@
-METADATA_FILE_COUNT: int = 1
+METADATA_FILE_COUNT: int = 450
 METADATA_COLUMNS: dict = {
     "taxId": 0,
     "organismScientificName": 1,

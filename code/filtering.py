@@ -5,7 +5,7 @@ from google.cloud import storage
 from os import path
 from datetime import datetime, timedelta
 
-from constants import METADATA_FILE_COUNT, MAPS_PATH
+from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_COLUMNS
 
 # Auxiliary/print functions
 def print_progress_bar(iteration, total, prefix='', suffix='', decimals=1, length=100, fill='█'):
@@ -122,6 +122,36 @@ def translate_csv_file_to_bin(csv_file: str, bin_file: str) -> None:
 
 
 # Map creation functions
+def map_prot_ids_from_bucket(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_dir: str = MAPS_PATH) -> None:
+    start_time = datetime.now()
+    storage_client: storage.Client = storage.Client.create_anonymous_client()
+    bucket: storage.Bucket = storage_client.get_bucket(bucket_name)
+    print(f"Connected to bucket \"{bucket.name}\".")
+
+    iterator = bucket.list_blobs()
+    files = [blob.name for blob in iterator if blob.name.startswith("metadata-")]
+    files = files[:num_files]
+    files.sort()
+
+    compendium: list = []
+    i: int = 0
+    for blob_name in files:
+        print_progress_bar(i, METADATA_FILE_COUNT, length=50, suffix=f"Parsing {blob_name}...", prefix=calculate_eta(start_time, i, METADATA_FILE_COUNT))
+        i += 1
+        blob: storage.Blob = bucket.blob(blob_name)
+
+        compressed: bytes = blob.download_as_bytes()
+        decompressed: str = gzip.decompress(compressed).decode('utf-8')
+        lines = decompressed.splitlines()[1:]
+
+        prot_names = map(lambda line: line.split(",")[2], lines)
+        compendium += prot_names
+    print("")
+    with open(path.join(output_dir, "map_entry_id.txt"), "w") as fs:
+        fs.writelines(map(lambda x: x + "\n", compendium))
+
+
+
 def create_maps_from_bucket(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_dir: str = MAPS_PATH, output_binary: bool = True) -> None:
     """
     Scans metadata files sequentially to generate a map of first and last occurrences of each taxid.
@@ -210,6 +240,13 @@ def create_maps_from_bucket(bucket_name: str, num_files: int = METADATA_FILE_COU
 
 
 # Map parsing functions
+def get_protein_name_from_id(protein_id: int) -> str:
+    fs = open(path.join(MAPS_PATH, "map_entry_id.txt"), "r")
+    lines = fs.readlines(protein_id)
+    fs.close()
+    return lines[-1]
+
+
 def load_taxid_info_from_bin_file(bin_file: str, taxid: int) -> tuple[int, int, int, int] | None:
     #print(bin_file)
     with open(bin_file, "rb") as f:
@@ -389,9 +426,14 @@ def filter_results_by_length(results: list, min_len: int = 0, max_len: int = 500
         return results
 
 if __name__ == "__main__":
+    map_prot_ids_from_bucket("tpadf_metadata_1")
+    exit(0)
+
+
     import timeit
 
     FILES_TO_SCAN: int = METADATA_FILE_COUNT
+
     random_result = generate_random_search_results(200000, 200000000)
     random_result = list(range(100000000, 200000000))
 
