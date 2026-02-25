@@ -2,14 +2,10 @@
 Search service - Business logic for search operations using mock data.
 """
 
-import json
-import os
-from typing import List, Tuple, Optional, Dict, Any
-from app.models.search import SearchSuggestion
-from ..code.main import search as protein_search
-from ..code.constants import MAX_PROTEINS
-from ..code.filtering import get_protein_names_from_ids, show_results
-from datetime import datetime
+from typing import List, Tuple
+from ..code.rust_delegated_search import search as protein_search
+from ..code.constants import MAX_PROTEINS, show_results
+from ..code.maps import get_protein_names_from_ids
 
 class SearchService:
     async def search(
@@ -52,17 +48,14 @@ class SearchService:
     async def _execute_search(
         self, 
         query: str,
-        min_len: int,
-        max_len: int,
-        search_limit: int,
-        species: str,
-        do_ranked_search: bool
+        min_len: int = 0,
+        max_len: int = 50000,
+        search_limit: int = 1000000000,
+        species: str = "",
+        do_ranked_search: bool = True
     ) -> List[str]:
-        print(f"Executing %s %s search for \"{query}\" with filter \"{species}\", with len = [{min_len}, {max_len}]:"%("unlimited" if search_limit >= MAX_PROTEINS else f"{search_limit}-limited", "ranked" if do_ranked_search else "unranked"))
-        
         preliminary_results = protein_search(query, min_len, max_len, species, search_limit, do_ranked_search)
         results = get_protein_names_from_ids(preliminary_results)
-
         show_results(results)
         return results
 
