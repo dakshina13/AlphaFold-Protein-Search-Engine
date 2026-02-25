@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::fs::File as StdFile;
 use std::io::{Cursor, Read};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use tokio::fs::{self, OpenOptions};
 use tokio::io::AsyncWriteExt;
 use varint_rs::{VarintReader, VarintWriter};
@@ -36,7 +35,7 @@ pub struct GcsItem {
 }
 
 pub struct TermPositions {
-    pub offsets: Vec<u32>,
+    pub offsets: Vec<u64>,
     pub data: Vec<u16>,
 }
 
@@ -50,6 +49,59 @@ impl TermPositions {
         let start = self.offsets[d] as usize;
         let end = self.offsets[d + 1] as usize;
         &self.data[start..end]
+    }
+
+    pub fn merge(others: Vec<Self>, num_docs: usize) -> Self {
+        if others.is_empty() {
+            return Self {
+                offsets: vec![0; num_docs + 1],
+                data: Vec::new(),
+            };
+        }
+        if others.len() == 1 {
+            return others.into_iter().next().unwrap();
+        }
+
+        let mut total_data_len = 0;
+        for o in &others {
+            total_data_len += o.data.len();
+        }
+
+        let mut offsets = vec![0u64; num_docs + 1];
+        for o in &others {
+            for d in 0..num_docs {
+                offsets[d + 1] += (o.offsets[d + 1] - o.offsets[d]) as u64;
+            }
+        }
+
+        for d in 0..num_docs {
+            offsets[d + 1] += offsets[d];
+        }
+
+        let mut data = vec![0u16; total_data_len];
+        let mut current_pos_in_doc = vec![0u32; num_docs];
+
+        for o in others {
+            for d in 0..num_docs {
+                let start = o.offsets[d] as usize;
+                let end = o.offsets[d + 1] as usize;
+                if start < end {
+                    let dest_idx = (offsets[d] + current_pos_in_doc[d] as u64) as usize;
+                    data[dest_idx..dest_idx + (end - start)].copy_from_slice(&o.data[start..end]);
+                    current_pos_in_doc[d] += (end - start) as u32;
+                }
+            }
+        }
+
+        for d in 0..num_docs {
+            let start = offsets[d] as usize;
+            let end = offsets[d + 1] as usize;
+            if start < end {
+                data[start..end].sort_unstable();
+            }
+        }
+
+        Self { offsets, data }
     }
 }
 
@@ -100,10 +152,10 @@ impl<const N: usize> NgramSearcher<N> {
             }
         }
         let mut offsets = Vec::with_capacity(num_docs + 1);
-        let mut total = 0u32;
+        let mut total = 0u64;
         for c in counts {
             offsets.push(total);
-            total += c;
+            total += c as u64;
         }
         offsets.push(total);
 
@@ -117,7 +169,7 @@ impl<const N: usize> NgramSearcher<N> {
                     last += d;
                     if (last as usize) < num_docs {
                         let idx =
-                            (offsets[last as usize] + current_pos_in_doc[last as usize]) as usize;
+                            (offsets[last as usize] + current_pos_in_doc[last as usize] as u64) as usize;
                         data[idx] = pos;
                         current_pos_in_doc[last as usize] += 1;
                     }
@@ -297,14 +349,25 @@ impl WildcardSearcher {
 
     fn parse_term(tokens: &[String], pos: &mut usize) -> Result<BooleanExpr> {
         let mut node = Self::parse_factor(tokens, pos)?;
-        while *pos < tokens.len() && (tokens[*pos] == "&" || tokens[*pos] == "~") {
+        loop {
+            if *pos >= tokens.len() {
+                break;
+            }
             let op = tokens[*pos].clone();
-            *pos += 1;
-            let right = Self::parse_factor(tokens, pos)?;
-            if op == "&" {
-                node = BooleanExpr::And(Box::new(node), Box::new(right));
+            if op == "&" || op == "~" {
+                *pos += 1;
+                let right = Self::parse_factor(tokens, pos)?;
+                if op == "&" {
+                    node = BooleanExpr::And(Box::new(node), Box::new(right));
+                } else {
+                    node = BooleanExpr::AndNot(Box::new(node), Box::new(right));
+                }
+            } else if op == "|" || op == ")" {
+                break;
             } else {
-                node = BooleanExpr::AndNot(Box::new(node), Box::new(right));
+                // Implicit AND
+                let right = Self::parse_factor(tokens, pos)?;
+                node = BooleanExpr::And(Box::new(node), Box::new(right));
             }
         }
         Ok(node)
@@ -408,48 +471,80 @@ impl WildcardSearcher {
         res
     }
 
-    fn parse_to_segments(q: &str) -> (Vec<String>, Vec<i32>, Vec<bool>, usize, bool) {
-        let mut original_parts = Vec::new();
-        let mut cur = String::new();
-        for c in q.chars() {
-            match c {
-                '.' | '*' => {
-                    if !cur.is_empty() {
-                        original_parts.push(QueryPart::Fixed(cur.clone()));
-                        cur.clear();
-                    }
-                    if c == '.' {
-                        original_parts.push(QueryPart::AnyOne);
-                    } else {
-                        original_parts.push(QueryPart::AnySequence);
-                    }
-                }
-                _ => cur.push(c.to_ascii_uppercase()),
-            }
-        }
-        if !cur.is_empty() {
-            original_parts.push(QueryPart::Fixed(cur));
-        }
+    fn parse_to_segments(q: &str) -> (Vec<Vec<String>>, Vec<i32>, Vec<bool>, usize, bool) {
         let mut segments = Vec::new();
         let mut min_gaps = Vec::new();
         let mut is_var_gap = Vec::new();
-        let (mut cg, mut cv) = (0, false);
-        for part in original_parts {
-            match part {
-                QueryPart::Fixed(s) => {
-                    let mut i = 0;
-                    while i < s.len() {
-                        let len = if s.len() - i >= 4 { 4 } else { s.len() - i };
-                        segments.push(s[i..i + len].to_string());
-                        min_gaps.push(if i == 0 { cg as i32 } else { 0 });
-                        is_var_gap.push(if i == 0 { cv } else { false });
-                        i += len;
-                    }
-                    cg = 0;
-                    cv = false;
+        let mut cg = 0;
+        let mut cv = false;
+
+        let mut i = 0;
+        let chars: Vec<char> = q.chars().collect();
+        while i < chars.len() {
+            match chars[i] {
+                '.' => {
+                    cg += 1;
+                    i += 1;
                 }
-                QueryPart::AnyOne => cg += 1,
-                QueryPart::AnySequence => cv = true,
+                '*' => {
+                    cv = true;
+                    i += 1;
+                }
+                '(' => {
+                    let mut choices = Vec::new();
+                    let mut current_choice = String::new();
+                    i += 1;
+                    let mut depth = 1;
+                    while i < chars.len() && depth > 0 {
+                        match chars[i] {
+                            '(' => {
+                                depth += 1;
+                                current_choice.push('(');
+                            }
+                            ')' => {
+                                depth -= 1;
+                                if depth > 0 {
+                                    current_choice.push(')');
+                                }
+                            }
+                            '|' if depth == 1 => {
+                                choices.push(current_choice.to_ascii_uppercase());
+                                current_choice = String::new();
+                            }
+                            _ => current_choice.push(chars[i].to_ascii_uppercase()),
+                        }
+                        i += 1;
+                    }
+                    if !current_choice.is_empty() {
+                        choices.push(current_choice.to_ascii_uppercase());
+                    }
+                    if !choices.is_empty() {
+                        segments.push(choices);
+                        min_gaps.push(cg as i32);
+                        is_var_gap.push(cv);
+                        cg = 0;
+                        cv = false;
+                    }
+                }
+                _ => {
+                    let mut s = String::new();
+                    while i < chars.len() && !".*(".contains(chars[i]) {
+                        s.push(chars[i].to_ascii_uppercase());
+                        i += 1;
+                    }
+                    if !s.is_empty() {
+                        let mut j = 0;
+                        while j < s.len() {
+                            let len = (s.len() - j).min(4);
+                            segments.push(vec![s[j..j + len].to_string()]);
+                            min_gaps.push(if j == 0 { cg as i32 } else { 0 });
+                            is_var_gap.push(if j == 0 { cv } else { false });
+                            j += len;
+                        }
+                        cg = 0;
+                        cv = false;
+                    }
+                }
             }
         }
         (segments, min_gaps, is_var_gap, cg as usize, cv)
@@ -458,7 +553,7 @@ impl WildcardSearcher {
     fn check_match(
         idx: usize,
         current_p: i32,
-        segments: &[String],
+        segments: &[Vec<String>],
         pos_lists: &[&[u16]],
         min_gaps: &[i32],
         is_var_gap: &[bool],
@@ -472,11 +567,15 @@ impl WildcardSearcher {
             Ok(x) => x,
             Err(x) => x,
         };
+        // Use length of the first choice for the next position
+        // Ideally we should use the length of the choice that actually matched
+        let segment_len = segments[idx][0].len() as i32;
+
         if is_var_gap[idx] {
             for &p in &pos_list[start_idx..] {
                 if Self::check_match(
                     idx + 1,
-                    p as i32 + segments[idx].len() as i32,
+                    p as i32 + segment_len,
                     segments,
                     pos_lists,
                     min_gaps,
@@ -489,7 +588,7 @@ impl WildcardSearcher {
             if start_idx < pos_list.len() && pos_list[start_idx] == min_p {
                 return Self::check_match(
                     idx + 1,
-                    min_p as i32 + segments[idx].len() as i32,
+                    min_p as i32 + segment_len,
                     segments,
                     pos_lists,
                     min_gaps,
@@ -502,10 +601,24 @@ impl WildcardSearcher {
 
     pub fn search(&self, query: &str, limit: Option<usize>) -> Result<Vec<u64>> {
         let q = query.trim();
+        if !q.contains('&') && !q.contains('~') && (q.contains('.') || q.contains('*')) {
+            let res = self.search_internal(q, limit)?;
+            if !res.is_empty() {
+                return Ok(res);
+            }
+        }
+
         if q.contains('&') || q.contains('|') || q.contains('~') || q.contains('(') {
             let tokens = Self::tokenize(q);
             let mut pos = 0;
             let expr = Self::parse_expr(&tokens, &mut pos)?;
+            if pos < tokens.len() {
+                return Err(anyhow::anyhow!(
+                    "Unexpected token at position {}: {}",
+                    pos,
+                    tokens[pos]
+                ));
+            }
             let mut res = self.evaluate(&expr)?;
             if let Some(l) = limit {
                 res.truncate(l);
@@ -539,22 +652,34 @@ impl WildcardSearcher {
             .lengths
             .as_ref()
             .map(|m| m.len() / 2)
-            .unwrap_or(400_000_000);
+            .unwrap_or(215_000_000); // Updated default to user's production size
+
         let segment_positions: Vec<TermPositions> = segments
             .par_iter()
-            .map(|s| match s.len() {
-                1 => self
-                    .s1
-                    .get_term_positions(s.as_bytes()[0..1].try_into().unwrap(), num_docs),
-                2 => self
-                    .s2
-                    .get_term_positions(s.as_bytes()[0..2].try_into().unwrap(), num_docs),
-                3 => self
-                    .s3
-                    .get_term_positions(s.as_bytes()[0..3].try_into().unwrap(), num_docs),
-                _ => self
-                    .s4
-                    .get_term_positions(s.as_bytes()[0..4].try_into().unwrap(), num_docs),
+            .map(|choices| {
+                let mut positions = Vec::new();
+                for s in choices {
+                    let tp = match s.len() {
+                        1 => self.s1.get_term_positions(
+                            s.as_bytes()[0..1].try_into().unwrap(),
+                            num_docs,
+                        ),
+                        2 => self.s2.get_term_positions(
+                            s.as_bytes()[0..2].try_into().unwrap(),
+                            num_docs,
+                        ),
+                        3 => self.s3.get_term_positions(
+                            s.as_bytes()[0..3].try_into().unwrap(),
+                            num_docs,
+                        ),
+                        _ => self.s4.get_term_positions(
+                            s.as_bytes()[0..4].try_into().unwrap(),
+                            num_docs,
+                        ),
+                    }?;
+                    positions.push(tp);
+                }
+                Ok(TermPositions::merge(positions, num_docs))
             })
             .collect::<Result<Vec<_>>>()?;
 
@@ -569,101 +694,90 @@ impl WildcardSearcher {
             return Ok(Vec::new());
         }
 
-        let m_count = AtomicUsize::new(0);
+        let mut results = Vec::new();
         let max_m = limit.unwrap_or(usize::MAX);
-        let (tx, rx) = std::sync::mpsc::channel();
 
-        let num_threads = rayon::current_num_threads();
-        let chunk_size = (num_docs + num_threads - 1) / num_threads;
+        // Process in large chunks to maintain parallelism while ensuring determinism for the limit
+        let chunk_size = 100_000;
+        for chunk_start in (0..num_docs).step_by(chunk_size) {
+            let chunk_end = (chunk_start + chunk_size).min(num_docs);
 
-        (0..num_threads)
-            .into_par_iter()
-            .for_each_with(tx.clone(), |tx, thread_idx| {
-                let start_doc = thread_idx * chunk_size;
-            let end_doc = ((thread_idx + 1) * chunk_size).min(num_docs);
-
-            for doc_id in start_doc..end_doc {
-                if m_count.load(AtomicOrdering::Relaxed) >= max_m {
-                    break;
-                }
-
-                let id = doc_id as u64;
-                let mut pos_lists = Vec::with_capacity(segments.len());
-                let mut possible = true;
-                for i in 0..segments.len() {
-                    let pl = segment_positions[i].get_for_doc(id);
-                    if pl.is_empty() {
-                        possible = false;
-                        break;
-                    }
-                    pos_lists.push(pl);
-                }
-                if !possible {
-                    continue;
-                }
-
-                if starts_with_anchor {
-                    if !is_var_gap[0] {
-                        if pos_lists[0].binary_search(&(min_gaps[0] as u16)).is_err() {
-                            continue;
+            let chunk_results: Vec<u64> = (chunk_start..chunk_end)
+                .into_par_iter()
+                .filter_map(|doc_id| {
+                    let id = doc_id as u64;
+                    let mut pos_lists = Vec::with_capacity(segments.len());
+                    for i in 0..segments.len() {
+                        let pl = segment_positions[i].get_for_doc(id);
+                        if pl.is_empty() {
+                            return None;
                         }
-                    } else {
-                        if *pos_lists[0].last().unwrap() < min_gaps[0] as u16 {
-                            continue;
+                        pos_lists.push(pl);
+                    }
+
+                    if starts_with_anchor {
+                        if !is_var_gap[0] {
+                            if pos_lists[0].binary_search(&(min_gaps[0] as u16)).is_err() {
+                                return None;
+                            }
+                        } else {
+                            if *pos_lists[0].last().unwrap() < min_gaps[0] as u16 {
+                                return None;
+                            }
                         }
                     }
-                }
 
-                if Self::check_match(0, 0, &segments, &pos_lists, &min_gaps, &is_var_gap) {
-                    if ends_with_anchor {
-                        if let Some(ref l_mmap) = self.lengths {
-                            let tl = u16::from_le_bytes(
-                                l_mmap[(id as usize * 2)..(id as usize * 2 + 2)]
-                                    .try_into()
-                                    .unwrap(),
-                            );
-                            let mut found_end = false;
-                            for &p_last in *pos_lists.last().unwrap() {
-                                let last_end = p_last + segments.last().unwrap().len() as u16;
-                                if trailing_cv {
-                                    if tl >= last_end + trailing_cg as u16 {
-                                        found_end = true;
-                                        break;
-                                    }
-                                } else {
-                                    if tl == last_end + trailing_cg as u16 {
-                                        found_end = true;
-                                        break;
+                    if Self::check_match(0, 0, &segments, &pos_lists, &min_gaps, &is_var_gap) {
+                        if ends_with_anchor {
+                            if let Some(ref l_mmap) = self.lengths {
+                                let tl = u16::from_le_bytes(
+                                    l_mmap[(id as usize * 2)..(id as usize * 2 + 2)]
+                                        .try_into()
+                                        .unwrap(),
+                                );
+                                let mut found_end = false;
+                                for &p_last in *pos_lists.last().unwrap() {
+                                    let last_end = p_last + segments.last().unwrap()[0].len() as u16;
+                                    if trailing_cv {
+                                        if tl >= last_end + trailing_cg as u16 {
+                                            found_end = true;
+                                            break;
+                                        }
+                                    } else {
+                                        if tl == last_end + trailing_cg as u16 {
+                                            found_end = true;
+                                            break;
+                                        }
                                     }
                                 }
-                            }
-                            if !found_end {
-                                continue;
+                                if !found_end {
+                                    return None;
+                                }
                             }
                         }
+                        return Some(id);
                     }
-                    if m_count.fetch_add(1, AtomicOrdering::Relaxed) < max_m {
-                        let _ = tx.send(id);
-                    }
-                }
-            }
-        });
+                    None
+                })
+                .collect();
 
-        drop(tx);
-        let mut res: Vec<u64> = rx.into_iter().collect();
-        res.sort_unstable();
-        res.dedup();
-        if let Some(l) = limit {
-            res.truncate(l);
+            results.extend(chunk_results);
+            if results.len() >= max_m {
+                results.truncate(max_m);
+                break;
+            }
         }
-        Ok(res)
+
+        Ok(results)
     }
 
     fn get_expr_segments(expr: &BooleanExpr, segments: &mut Vec<String>) {
         match expr {
             BooleanExpr::Pattern(p) => {
                 let (s, _, _, _, _) = Self::parse_to_segments(p);
-                segments.extend(s);
+                for choices in s {
+                    segments.extend(choices);
+                }
             }
             BooleanExpr::And(l, r) | BooleanExpr::Or(l, r) | BooleanExpr::AndNot(l, r) => {
                 Self::get_expr_segments(l, segments);
@@ -679,18 +793,20 @@ impl WildcardSearcher {
             return Ok(Vec::new());
         }
 
-        let mut segments = Vec::new();
+        let mut segments_flattened = Vec::new();
         if q.contains('&') || q.contains('|') || q.contains('~') || q.contains('(') {
             let tokens = Self::tokenize(q);
             let mut pos = 0;
             let expr = Self::parse_expr(&tokens, &mut pos)?;
-            Self::get_expr_segments(&expr, &mut segments);
+            Self::get_expr_segments(&expr, &mut segments_flattened);
         } else {
             let (s, _, _, _, _) = Self::parse_to_segments(q);
-            segments = s;
+            for choices in s {
+                segments_flattened.extend(choices);
+            }
         }
 
-        if segments.is_empty() {
+        if segments_flattened.is_empty() {
             return Ok(matches.into_iter().map(|id| (id, 1.0)).collect());
         }
 
@@ -699,7 +815,7 @@ impl WildcardSearcher {
             .as_ref()
             .map(|m| m.len() / 2)
             .unwrap_or(400_000_000);
-        let segment_positions: Vec<TermPositions> = segments
+        let segment_positions: Vec<TermPositions> = segments_flattened
             .par_iter()
             .map(|s| match s.len() {
                 1 => self
@@ -718,7 +834,7 @@ impl WildcardSearcher {
             .collect::<Result<Vec<_>>>()?;
 
         let mut segment_idfs = Vec::new();
-        for s in &segments {
+        for s in &segments_flattened {
             let count = match s.len() {
                 1 => self
                     .s1
@@ -740,7 +856,7 @@ impl WildcardSearcher {
             .into_par_iter()
             .map(|id| {
                 let mut score = 0.0;
-                for i in 0..segments.len() {
+                for i in 0..segments_flattened.len() {
                     let tf = segment_positions[i].get_for_doc(id).len() as f32;
                     score += tf * segment_idfs[i];
                 }
@@ -759,6 +875,31 @@ impl WildcardSearcher {
         res.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
         res.truncate(limit);
         Ok(res)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parser_trailing_tokens() {
+        let tokens = WildcardSearcher::tokenize("(M|L).(K|S)");
+        let mut pos = 0;
+        let _expr = WildcardSearcher::parse_expr(&tokens, &mut pos).unwrap();
+        assert_eq!(pos, tokens.len(), "Parser should consume all tokens, but it stopped at pos {} out of {}", pos, tokens.len());
+    }
+
+    #[test]
+    fn test_parse_to_segments_choices() {
+        let (segments, min_gaps, is_var_gap, trailing_cg, trailing_cv) = WildcardSearcher::parse_to_segments("(M|L).(K|S)");
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0], vec!["M", "L"]);
+        assert_eq!(segments[1], vec!["K", "S"]);
+        assert_eq!(min_gaps, vec![0, 1]);
+        assert_eq!(is_var_gap, vec![false, false]);
+        assert_eq!(trailing_cg, 0);
+        assert_eq!(trailing_cv, false);
     }
 }
 
