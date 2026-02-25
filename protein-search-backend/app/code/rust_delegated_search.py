@@ -1,127 +1,27 @@
 import os, sys, re, time
 import protein_search
 
-from constants import INDEX_PATH
+from ..code.constants import INDEX_PATH
 
+def clean_query(query: str) -> str:
+    """Remove all characters except letters, parentheses, and boolean operators."""
+    CLEAN_RE = re.compile(r'[^A-Za-z()#&|~]+')
+    return CLEAN_RE.sub('', query)
 
-def tokenize(query):
-    """Tokenize a query string into a list of tokens.
-
-    Operators:  &  (AND)   |  (OR)   ~  (AND NOT)
-    Grouping:   (  )
-    Proximity:  #k(term1 term2)
-    Terms:      any run of characters not in the above set
-    """
-    tokens = []
-    i = 0
-    while i < len(query):
-        ch = query[i]
-
-        if ch.isspace():
-            i += 1
-            continue
-
-        # single-character operators and grouping
-        if ch in ('(', ')', '&', '|', '~'):
-            tokens.append(ch)
-            i += 1
-            continue
-
-        # proximity token:  #<digits>(<term1> <term2>)
-        if ch == '#':
-            match = re.match(r'#(\d+)\(([^)]+)\)', query[i:])
-            if match:
-                tokens.append(match.group(0))
-                i += match.end()
-                continue
-            else:
-                raise SyntaxError(f"Malformed proximity token at position {i}: {query[i:]}")
-
-        # bare term
-        match = re.match(r'[^\s()#&|~]+', query[i:])
-        if match:
-            tokens.append(match.group(0))
-            i += match.end()
-            continue
-
-        raise SyntaxError(f"Unexpected character at position {i}: '{ch}'")
-
-    return tokens
-
-
-def insert_implicit_and(tokens):
-    """Insert & between two adjacent tokens that are both terms/groups."""
-    result = []
-    ops = {'&', '|', '~'}
-    for i, tok in enumerate(tokens):
-        result.append(tok)
-        if i + 1 < len(tokens):
-            nxt = tokens[i + 1]
-            if tok not in ops and tok != '(' \
-               and nxt not in ops and nxt != ')':
-                result.append('&')
-    return result
-
-
-def proximity_to_query_string(term1, term2, k) :
-    """
-    Expand #k(term1 term2) into a parenthesised OR of wildcard patterns
-    that Rust can evaluate natively:
-      (term1 term2 | term1.term2 | ... | term2 term1 | term2.term1 | ...)
-    Gap size j (characters between terms) ranges from 0 to k, both orderings.
-    Duplicates removed (e.g. when term1 == term2).
-    """
-    patterns = []
-    for j in range(k + 1):
-        patterns.append(term1 + '.' * j + term2)
-    for j in range(k + 1):
-        patterns.append(term2 + '.' * j + term1)
-    unique = list(dict.fromkeys(patterns))
-    return '(' + ' | '.join(unique) + ')'
-
-
-def preprocess_query(query):
-    """
-    Transform a query into a Rust-compatible boolean query string:
-      - Inserts & between juxtaposed terms (implicit AND)
-      - Expands #k(A B) proximity tokens into (A B | A.B | ...) OR patterns
-      - & | ~ ( ) pass through unchanged to Rust's boolean parser
-    """
-    tokens = insert_implicit_and(tokenize(query))
-    result = []
-    for tok in tokens:
-        if tok.startswith('#'):
-            match = re.match(r'#(\d+)\((\S+)[\s,]+(\S+)\)', tok)
-            if not match:
-                raise SyntaxError(f"Malformed proximity token: {tok}")
-            k = int(match.group(1))
-            term1, term2 = match.group(2), match.group(3)
-            result.append(proximity_to_query_string(term1, term2, k))
-        else:
-            result.append(tok)
-    return ' '.join(result)
-
-
-def boolean_query(query: str, limit: int):
-    """
-    Evaluate a boolean query against the protein index.
-    Python handles: implicit AND insertion, proximity expansion.
-    Rust handles:   wildcard matching, & | ~ boolean merging.
-    """
-    preprocessed = preprocess_query(query)
-    return list(protein_search.search(INDEX_PATH, preprocessed, limit))
+def boolean_query(query: str, limit: int | None = None):
+    """Pass query directly to Rust. Rust handles all parsing and error reporting."""
+    query = clean_query(query)
+    return list(protein_search.search(INDEX_PATH, query, limit))
 
 def rank_query(query: str, limit: int ):
     """
     Evaluate a boolean query and return ranked results.
     """
-    preprocessed = preprocess_query(query)
-    return list(protein_search.search_ranked(INDEX_PATH, preprocessed, limit))
+    query = clean_query(query)
+    return list(protein_search.search_ranked(INDEX_PATH, query, limit))
 
 
 if __name__ == '__main__':
-    print(rank_query("MVK & LL$", 10))
-
     boolean_tests = [
         # ── basic terms ───────────────────────────────────────────────────────
         ("Arabic term/s",                 "السلام عليكم"),         # test unicode handling

@@ -13,45 +13,11 @@ class SearchQuery(BaseModel):
     q: str = Field(..., min_length=1, description="Search query string")
     limit: int = Field(10, ge=1, le=100, description="Number of results to return")
     offset: int = Field(0, ge=0, description="Pagination offset")
-    filters: Optional[Dict[str, Any]] = Field(None, description="Optional search filters")
-    
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "q": "machine learning",
-                "limit": 10,
-                "offset": 0,
-                "filters": {"category": "technology"}
-            }
-        }
-
-
-class SearchResultItem(BaseModel):
-    """
-    Model for individual search result item.
-    """
-    id: str = Field(..., description="Unique identifier for the result")
-    title: str = Field(..., description="Result title")
-    description: str = Field(..., description="Result description or snippet")
-    url: str = Field(..., description="URL to the result")
-    score: Optional[float] = Field(None, description="Relevance score (0-1)")
-    metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
-    
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "id": "123",
-                "title": "Introduction to Machine Learning",
-                "description": "A comprehensive guide to machine learning fundamentals...",
-                "url": "https://example.com/ml-guide",
-                "score": 0.95,
-                "metadata": {
-                    "author": "John Doe",
-                    "published_date": "2024-01-15"
-                }
-            }
-        }
-
+    min_len: Optional[int] = Field(0, ge=0, le=50000, description="Minimum aa chain length")
+    max_len: Optional[int] = Field(50000, ge=0, le=50000, description="Maximum aa chain length")
+    search_limit: Optional[int] = Field(1000000000, ge=0, le=1000000000, description="Search is interrupted when limit is reached")
+    species: Optional[str] = Field("", description="TaxID or species name")
+    do_ranked_search: Optional[bool] = Field(True, description="Rank results according to TF-IDF")
 
 class SearchResponse(BaseModel):
     """
@@ -59,29 +25,14 @@ class SearchResponse(BaseModel):
     """
     query: str = Field(..., description="Original search query")
     total: int = Field(..., description="Total number of results matching the query")
-    results: List[SearchResultItem] = Field(..., description="List of search results")
+    results: List[str] = Field(..., description="List of search results")
     page: int = Field(..., description="Current page number")
     limit: int = Field(..., description="Results per page")
-    
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "query": "machine learning",
-                "total": 42,
-                "results": [
-                    {
-                        "id": "123",
-                        "title": "Introduction to Machine Learning",
-                        "description": "A comprehensive guide...",
-                        "url": "https://example.com/ml-guide",
-                        "score": 0.95,
-                        "metadata": {}
-                    }
-                ],
-                "page": 1,
-                "limit": 10
-            }
-        }
+    min_len: Optional[int] = Field(0, ge=0, le=50000, description="Minimum aa chain length")
+    max_len: Optional[int] = Field(50000, ge=0, le=50000, description="Maximum aa chain length")
+    search_limit: Optional[int] = Field(1000000000, ge=0, le=1000000000, description="Search is interrupted when limit is reached")
+    species: Optional[str] = Field("", description="TaxID or species name")
+    do_ranked_search: Optional[bool] = Field(True, description="Rank results according to TF-IDF")
 
 
 class SearchSuggestion(BaseModel):

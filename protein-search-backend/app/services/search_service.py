@@ -5,8 +5,11 @@ Search service - Business logic for search operations using mock data.
 import json
 import os
 from typing import List, Tuple, Optional, Dict, Any
-from app.models.search import SearchResultItem, SearchSuggestion
-
+from app.models.search import SearchSuggestion
+from ..code.main import search as protein_search, rank as protein_rank
+from ..code.constants import MAX_PROTEINS
+from ..code.filtering import get_protein_names_from_ids, show_results
+from datetime import datetime
 
 class SearchService:
     """
@@ -35,6 +38,22 @@ class SearchService:
                 documents = json.load(f)
             
             print(f"✅ Loaded {len(documents)} documents from mock data")
+            print("Testing basic search...")
+
+            query = "aaa"
+            min_len = 0
+            max_len = 50000
+            species_filter = ""
+            search_limit = MAX_PROTEINS
+            do_ranked_search = True
+            print(f"Executing %s %s search for \"{query}\" with filter \"{species_filter}\", with len = [{min_len}, {max_len}]:"%("unlimited" if search_limit >= MAX_PROTEINS else f"{search_limit}-limited", "ranked" if do_ranked_search else "unranked"))
+            start_time = datetime.now()
+            preliminary_results = protein_search(query, min_len, max_len, species_filter, search_limit)
+            print(f"Preliminary results extracted in " + str(datetime.now() - start_time))
+            show_results(preliminary_results)
+            results = get_protein_names_from_ids(preliminary_results)
+            show_results(results)
+
             return documents
             
         except Exception as e:
@@ -46,8 +65,12 @@ class SearchService:
         query: str, 
         limit: int = 10, 
         offset: int = 0,
-        filters: Optional[Dict[str, Any]] = None
-    ) -> Tuple[List[SearchResultItem], int]:
+        min_len: int = 0,
+        max_len: int = 50000,
+        search_limit: int = 1000000000,
+        species: str = "",
+        do_ranked_search: bool = True
+    ) -> Tuple[List[str], int]:
         """
         Perform search and return results with total count.
         
@@ -64,7 +87,7 @@ class SearchService:
             Tuple of (results_list, total_count)
         """
         # Execute search query
-        all_results = await self._execute_search(query, filters)
+        all_results = await self._execute_search(query, min_len, max_len, search_limit, species, do_ranked_search)
         
         # Get total count
         total = len(all_results)
@@ -76,68 +99,70 @@ class SearchService:
     
     async def _execute_search(
         self, 
-        query: str, 
-        filters: Optional[Dict[str, Any]]
-    ) -> List[SearchResultItem]:
+        query: str,
+        min_len: int,
+        max_len: int,
+        search_limit: int,
+        species: str,
+        do_ranked_search: bool
+    ) -> List[str]:
         """
         Execute the search query against mock documents.
         
         Performs full-text search across title, description, and tags.
         Calculates relevance score based on matches.
         
-        Note: Expects preprocessed query (lowercase, cleaned).
-        
         Args:
             query: Preprocessed search query string
-            filters: Filter criteria (e.g., category, tags)
+            filters: Filter criteria (e.g., {"min_len": 100, "max_len": 200, "filter": "7", "search_limit": 10, "ranked": true}
             
         Returns:
-            List of SearchResultItem objects sorted by relevance
+            List of str objects sorted by relevance
         """
-        results = []
-        
-        for doc in self.documents:
-            # Apply filters if provided
-            if filters:
-                skip = False
-                for key, value in filters.items():
-                    if key == "category":
-                        if doc.get("category") != value:
-                            skip = True
-                            break
-                    elif key == "tag":
-                        if value.lower() not in [t.lower() for t in doc.get("tags", [])]:
-                            skip = True
-                            break
-                
-                if skip:
-                    continue
-            
-            # Calculate relevance score (query is already lowercase from preprocessing)
-            score = self._calculate_score(doc, query)
-            
-            if score > 0:  # Only include documents with some relevance
-                results.append(
-                    SearchResultItem(
-                        id=doc["id"],
-                        title=doc["title"],
-                        description=doc["description"],
-                        url=doc["url"],
-                        score=score,
-                        metadata={
-                            "category": doc.get("category", ""),
-                            "tags": doc.get("tags", []),
-                            "author": doc.get("author", ""),
-                            "published_date": doc.get("published_date", ""),
-                            "views": doc.get("views", 0)
-                        }
-                    )
-                )
-        
-        # Sort by relevance score (highest first)
-        results.sort(key=lambda x: x.score or 0, reverse=True)
-        
+        '''
+        filters = json.loads(filters)
+
+        try:
+            do_ranked_search: bool = bool(filters["ranked"]) if "ranked" in filters else True
+        except:
+            do_ranked_search: bool = True
+
+        try:
+            min_len: int = max(int(filters["min_len"]), 0)
+        except:
+            min_len = 0
+
+        try:
+            max_len: int = min(int(filters["max_len"]), 50000)
+        except:
+            max_len = 50000
+
+        try:
+            species_filter: str = str(filters["filter"])
+        except:
+            species_filter = ""
+
+        try:
+            search_limit: int = min(1, int(filters["search_limit"]))
+        except:
+            search_limit = MAX_PROTEINS
+        '''
+        print(f"Executing %s %s search for \"{query}\" with filter \"{species}\", with len = [{min_len}, {max_len}]:"%("unlimited" if search_limit >= MAX_PROTEINS else f"{search_limit}-limited", "ranked" if do_ranked_search else "unranked"))
+        if do_ranked_search:
+            start_time = datetime.now()
+            preliminary_results = protein_rank(query, min_len, max_len, species, search_limit)
+            print(f"Preliminary results extracted in " + str(datetime.now() - start_time))
+            results = get_protein_names_from_ids([x[0] for x in preliminary_results])
+        else:
+            start_time = datetime.now()
+            preliminary_results = protein_search(query, min_len, max_len, species, search_limit)
+            print(f"Preliminary results extracted in " + str(datetime.now() - start_time))
+            results = get_protein_names_from_ids(preliminary_results)
+
+        show_results(results)
         return results
+
+        
     
     def _calculate_score(self, doc: Dict[str, Any], query: str) -> float:
         """
