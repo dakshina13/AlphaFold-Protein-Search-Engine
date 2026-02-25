@@ -1,7 +1,7 @@
 import os, sys, re, time
 import protein_search
 
-from constants import INDEX_PATH
+from ..code.constants import INDEX_PATH
 
 def clean_query(query: str) -> str:
     """Remove all characters except letters, parentheses, and boolean operators."""

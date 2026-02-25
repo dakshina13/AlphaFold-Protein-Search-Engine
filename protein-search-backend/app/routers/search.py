@@ -50,10 +50,12 @@ async def search(
         ge=0, 
         description="Pagination offset"
     ),
-    filters: Optional[str] = Query(
-        None,
-        description="Optional JSON string for filters (e.g., '{\"category\": \"programming\"}')"
-    )
+    min_len: Optional[int] = Query(0, ge=0, le=50000, description="Minimum aa chain length"),
+    max_len: Optional[int] = Query(50000, ge=0, le=50000, description="Maximum aa chain length"),
+    search_limit: Optional[int] = Query(1000000000, ge=0, le=1000000000, description="Search is interrupted when limit is reached"),
+    species: Optional[str] = Query("", description="TaxID or species name"),
+    do_ranked_search: Optional[bool] = Query(True, description="Rank results according to TF-IDF")
+
 ):
     """
     Search endpoint that returns paginated results.
@@ -76,30 +78,23 @@ async def search(
     try:
         service = get_search_service()
         
-        # Preprocess the query
-        processed_query = preprocess_query(q)
-        
         # Parse filters if provided
         parsed_filters = None
-        if filters:
-            import json
-            try:
-                parsed_filters = json.loads(filters)
-            except json.JSONDecodeError:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Invalid filters JSON format"
-                )
         
         # Execute search
-        results, total = await service.search(processed_query, limit, offset, parsed_filters)
+        results, total = await service.search(q, limit, offset, min_len, max_len, search_limit, species, do_ranked_search)
         
         return SearchResponse(
             query=q,  # Return original query to user
             total=total,
             results=results,
             page=offset // limit + 1,
-            limit=limit
+            limit=limit,
+            min_len=min_len,
+            max_len=max_len,
+            search_limit=search_limit,
+            species=species,
+            do_ranked_search=do_ranked_search
         )
         
     except HTTPException:

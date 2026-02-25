@@ -4,9 +4,12 @@ import time
 from google.cloud import storage
 from os import path
 from datetime import datetime, timedelta
-
-from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_COLUMNS
-
+import concurrent.futures
+import os
+try:
+    from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_COLUMNS
+except:
+    from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_COLUMNS
 # Auxiliary/print functions
 def print_progress_bar(iteration, total, prefix='', suffix='', decimals=1, length=100, fill='█'):
     """
@@ -27,6 +30,11 @@ def print_progress_bar(iteration, total, prefix='', suffix='', decimals=1, lengt
     # Print New Line on Complete
     if iteration == total:
         print()
+
+
+def calculate_elapsed(start_time: datetime) -> str:
+    elapsed_time = datetime.now() - start_time
+    return str(elapsed_time).split('.')[0]  # Return ETA as HH:MM:SS format, ignoring microseconds
 
 
 def calculate_eta(start_time: datetime, current_progress: int, total_progress: int) -> str:
@@ -122,6 +130,107 @@ def translate_csv_file_to_bin(csv_file: str, bin_file: str) -> None:
 
 
 # Map creation functions
+def _process_blob(i: int, bucket_name: str, blob_name: str, output_dir: str) -> tuple[int, int]:
+    """Worker function to process a single blob in parallel."""
+    # Instantiating a new client per thread is generally safer for GCS 
+    # to avoid underlying connection pool contention.
+    storage_client = storage.Client.create_anonymous_client()
+    bucket = storage_client.bucket(bucket_name)
+    blob = bucket.blob(blob_name)
+    
+    # Download and decompress
+    compressed: bytes = blob.download_as_bytes()
+    decompressed: str = gzip.decompress(compressed).decode('utf-8')
+    lines = decompressed.splitlines()[1:]
+    
+    # Extract protein names 
+    # (Using list comprehension is slightly faster and more Pythonic than map + lambda)
+    prot_names = [line.split(",")[2] for line in lines]
+    
+    # Write to individual map_entry file
+    output_file = path.join(output_dir, f"map_entry_id_{i}.txt")
+    with open(output_file, "w") as fs:
+        fs.writelines(f"{name}\n" for name in prot_names)
+        
+    # Return the file index and how many proteins were found to update limits later
+    return i, len(prot_names)
+
+
+def map_prot_ids_from_bucket_mt(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_dir: str = MAPS_PATH) -> None:
+    start_time = datetime.now()
+    storage_client = storage.Client.create_anonymous_client()
+    bucket = storage_client.bucket(bucket_name)
+    print(f"Connected to bucket \"{bucket.name}\".")
+
+    # Get and filter blobs
+    iterator = bucket.list_blobs()
+    files = [blob.name for blob in iterator if blob.name.startswith("metadata-")]
+    files = files[:num_files]
+    files.sort()
+
+    # Prepare limits file header
+    limits_file = path.join(MAPS_PATH, "map_limits.csv")
+    with open(limits_file, "w") as fs:
+        fs.write("id,start,end\n")
+
+    results = []
+    completed = 0
+    total_files = len(files)
+
+    # Parallelize downloads and parsing
+    # Adjust max_workers depending on your network bandwidth (10-20 is usually a good sweet spot)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        # Submit all tasks (index i starts at 1 to match your original script)
+        futures = [
+            executor.submit(_process_blob, i + 1, bucket_name, blob_name, output_dir)
+            for i, blob_name in enumerate(files)
+        ]
+
+        # Process results as they complete to keep the progress bar updating
+        for future in concurrent.futures.as_completed(futures):
+            try:
+                result = future.result()
+                results.append(result)
+                completed += 1
+                
+                # Update progress bar
+                print_progress_bar(
+                    completed, total_files, length=50, 
+                    suffix=f"Processed {completed}/{total_files} files...", 
+                    prefix=f"{calculate_elapsed(start_time)}/{calculate_eta(start_time, completed, total_files)}"
+                )
+            except Exception as e:
+                print(f"\nError processing a file: {e}")
+
+    # Synchronous wrap-up: Update map_limits.csv in the correct order
+    print("\nUpdating map_limits.csv...")
+    
+    # Since threads finish at random times, we must sort the results back by index `i`
+    results.sort(key=lambda x: x[0])
+    
+    last = 0
+    with open(limits_file, "a") as fs:
+        for i, count in results:
+            fs.write(f"{i},{last},{last + count - 1}\n")
+            last += count
+            
+    print("\nProcess finished.")
+
+def cat_prot_name_maps(maps_dir: str = MAPS_PATH):
+    files = [fname for fname in os.listdir(maps_dir) if "map_entry_id_" in fname]
+    files.sort(key=lambda x: int(x.split(".")[0].split("_")[-1]))
+
+    print(files[:3], "...", files[-3:])
+    if input("Proceed? (y/n) ") != "y":
+        return
+    
+    with open(path.join(maps_dir, "map_entry_id.txt"), "w") as fs:
+        for fname in files:
+            with open(path.join(maps_dir, fname), "r") as fs2:
+                fs.write(fs2.read())
+            
+
+
 def map_prot_ids_from_bucket(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_dir: str = MAPS_PATH) -> None:
     start_time = datetime.now()
     storage_client: storage.Client = storage.Client.create_anonymous_client()
@@ -135,8 +244,12 @@ def map_prot_ids_from_bucket(bucket_name: str, num_files: int = METADATA_FILE_CO
 
     compendium: list = []
     i: int = 0
+    with open(path.join(MAPS_PATH, "map_limits.csv"), "w") as fs:
+        fs.write("id,start,end\n")
+
+    last = 0
     for blob_name in files:
-        print_progress_bar(i, METADATA_FILE_COUNT, length=50, suffix=f"Parsing {blob_name}...", prefix=calculate_eta(start_time, i, METADATA_FILE_COUNT))
+        print_progress_bar(i, METADATA_FILE_COUNT, length=50, suffix=f"Downloading {blob_name}...", prefix=f"{calculate_elapsed(start_time)}/{calculate_eta(start_time, i, METADATA_FILE_COUNT)}")
         i += 1
         blob: storage.Blob = bucket.blob(blob_name)
 
@@ -146,9 +259,19 @@ def map_prot_ids_from_bucket(bucket_name: str, num_files: int = METADATA_FILE_CO
 
         prot_names = map(lambda line: line.split(",")[2], lines)
         compendium += prot_names
+
+        print_progress_bar(i, METADATA_FILE_COUNT, length=50, suffix=f"Writing map_entry_id_{i}.txt...", prefix=f"{calculate_elapsed(start_time)}/{calculate_eta(start_time, i, METADATA_FILE_COUNT)}")
+        
+        with open(path.join(output_dir, f"map_entry_id_{i}.txt"), "w") as fs:
+            fs.writelines(map(lambda x: x + "\n", compendium))
+
+        print_progress_bar(i, METADATA_FILE_COUNT, length=50, suffix=f"Updating map_limits.csv...", prefix=f"{calculate_elapsed(start_time)}/{calculate_eta(start_time, i, METADATA_FILE_COUNT)}")
+        
+        with open(path.join(MAPS_PATH, "map_limits.csv"), "a") as fs:
+            fs.write(f"{i},{last},{last+len(compendium)-1}\n")
+        last += len(compendium)
+        compendium = []
     print("")
-    with open(path.join(output_dir, "map_entry_id.txt"), "w") as fs:
-        fs.writelines(map(lambda x: x + "\n", compendium))
 
 
 
@@ -452,7 +575,8 @@ def filter_results_by_length(results: list, min_len: int = 0, max_len: int = 500
         return results, ranks
 
 if __name__ == "__main__":
-    map_prot_ids_from_bucket("tpadf_metadata_1")
+    #map_prot_ids_from_bucket_mt("tpadf_metadata_1")
+    cat_prot_name_maps("data/maps_450")
     exit(0)
 
 

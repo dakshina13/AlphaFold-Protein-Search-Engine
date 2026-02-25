@@ -17,10 +17,29 @@ class SearchService:
         query: str, 
         limit: int = 10, 
         offset: int = 0,
-        filters: Optional[Dict[str, Any]] = None
-    ) -> Tuple[List[SearchResultItem], int]:
+        min_len: int = 0,
+        max_len: int = 50000,
+        search_limit: int = 1000000000,
+        species: str = "",
+        do_ranked_search: bool = True
+    ) -> Tuple[List[str], int]:
+        """
+        Perform search and return results with total count.
+        
+        Note: The query parameter should already be preprocessed by the 
+        preprocessing utility before being passed to this method.
+        
+        Args:
+            query: Preprocessed search query string (lowercase, cleaned)
+            limit: Maximum number of results to return
+            offset: Number of results to skip (for pagination)
+            filters: Optional dictionary of filter criteria (e.g., {"category": "programming"})
+        
+        Returns:
+            Tuple of (results_list, total_count)
+        """
         # Execute search query
-        all_results = await self._execute_search(query, filters)
+        all_results = await self._execute_search(query, min_len, max_len, search_limit, species, do_ranked_search)
         
         # Get total count
         total = len(all_results)
@@ -32,10 +51,19 @@ class SearchService:
     
     async def _execute_search(
         self, 
-        query: str, 
-        filters: Optional[Dict[str, Any]]
-    ) -> List[SearchResultItem]:
-        preliminary_results: list = protein_search(query, min_len, max_len, species, search_limit, do_ranked_search)
+        query: str,
+        min_len: int,
+        max_len: int,
+        search_limit: int,
+        species: str,
+        do_ranked_search: bool
+    ) -> List[str]:
+        print(f"Executing %s %s search for \"{query}\" with filter \"{species}\", with len = [{min_len}, {max_len}]:"%("unlimited" if search_limit >= MAX_PROTEINS else f"{search_limit}-limited", "ranked" if do_ranked_search else "unranked"))
+        
+        preliminary_results = protein_search(query, min_len, max_len, species, search_limit, do_ranked_search)
         results = get_protein_names_from_ids(preliminary_results)
+
         show_results(results)
         return results
+
+        
