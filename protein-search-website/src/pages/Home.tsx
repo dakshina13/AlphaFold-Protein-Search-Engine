@@ -36,8 +36,6 @@ const Home: React.FC = () => {
       apiParams.append("max_len", maxLength.toString());
       apiParams.append("search_limit", limit.toString());
       apiParams.append("do_ranked_search", isRankedSearch.toString());
-      // Add species parameter if needed
-      // apiParams.append("species", "7");
 
       // Call backend API
       const response = await fetch(
