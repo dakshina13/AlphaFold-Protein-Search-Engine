@@ -1,4 +1,5 @@
 from os import path
+from datetime import datetime
 from ..code.rust_delegated_search import boolean_query, rank_query
 from ..code.filtering import filter_results_by_length, filter_results_by_species_name, filter_results_by_taxid, show_results
 
@@ -9,41 +10,42 @@ TAXID_FILE = path.join(MAPS_PATH, "map_taxid.bin")
 LENGTHS_FILE = path.join(MAPS_PATH, "lengths_1.bin")
 INFTY = 2147483647
 
-def search(query: str, min_len: int = 0, max_len: int = INFTY, filter_str: str = "", limit = INFTY) -> list:
-    result = boolean_query(query, limit)
+def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str = "", limit = INFTY, do_ranked_search: bool = True) -> list:
+    start_time: datetime = datetime.now()
+    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
+    if do_ranked_search:
+        temp = rank_query(query, limit)
+        result = [x[0] for x in temp]
+        #ranks = [x[1] for x in temp]
+        # No need to keep ranks since they are never used again after this point
+        ranks = None
+
+    else:
+        result = boolean_query(query, limit)
+        ranks = None
+
+    prev_len = len(result)
+    now = datetime.now()
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Query finished in {str(now - start_time)}: returned {len(result)} results.")
+
     if len(filter_str) > 0:
         try:
             taxid = int(filter_str)
-            result = filter_results_by_taxid(result, taxid, TAXID_FILE)
+            print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by TaxID {taxid}...")
+            result, ranks = filter_results_by_taxid(result, taxid, TAXID_FILE, ranks)
 
         except ValueError:
-            result = filter_results_by_species_name(result, filter_str, NAME_TO_TAXID_FILE, TAXID_FILE)
+            print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by Species name \"{filter_str}\"...")
+            result, ranks = filter_results_by_species_name(result, filter_str, NAME_TO_TAXID_FILE, TAXID_FILE, ranks)
 
-    if min_len > 0 or max_len < INFTY:
-        result = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE)
+        print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} (%.1f %%) results."%((prev_len-len(result))/prev_len))
 
+    prev_len = len(result)
+    if min_len > 0 or max_len < 50000:
+        print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by length [{min_len}, {max_len}]...")
+        result, ranks = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE, ranks)
+        print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} (%.1f %%) results."%((prev_len-len(result))/prev_len))
     return result
-
-def rank(query: str, min_len: int = 0, max_len: int = INFTY, filter_str: str = "", limit = INFTY) -> list:
-    aux = rank_query(query, limit)
-    aux.sort(key=lambda x: x[0])
-
-    result = [x[0] for x in aux]
-    rank = [x[1] for x in aux]
-
-    if len(filter_str) > 0:
-        try:
-            taxid = int(filter_str)
-            result, rank = filter_results_by_taxid(result, taxid, TAXID_FILE, rank)
-        except ValueError:
-            result, rank = filter_results_by_species_name(result, filter_str, NAME_TO_TAXID_FILE, TAXID_FILE, rank)
-
-    if min_len > 0 or max_len < INFTY:
-        result, rank = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE, rank)
-    
-    aux = [(result[i], rank[i]) for i in range(len(result))]
-    aux.sort(key=lambda x: x[1], reverse=True)
-    return aux
 
 if __name__ == "__main__":
     import os
@@ -135,12 +137,12 @@ if __name__ == "__main__":
 
             case "query":
                 query = " ".join(split_input[1:])
-                show_results(search(query, min_len, max_len, str(filter_name), limit))
+                show_results(search(query, min_len, max_len, str(filter_name), limit, False))
                 print("")
 
             case "rank":
                 query = " ".join(split_input[1:])
-                show_results(rank(query, min_len, max_len, str(filter_name), limit))
+                show_results(search(query, min_len, max_len, str(filter_name), limit, True))
                 print("")
 
             case _:
