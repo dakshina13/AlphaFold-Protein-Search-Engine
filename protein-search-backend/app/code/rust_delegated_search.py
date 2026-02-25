@@ -70,7 +70,7 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
 
 def clean_query(query: str) -> str:
     """Remove all characters except letters, parentheses, and boolean operators."""
-    CLEAN_RE = re.compile(r'[^A-Za-z()#&|~\*\.]+')
+    CLEAN_RE = re.compile(r'[^A-Za-z()^$&|~\*\.]+')
     return CLEAN_RE.sub('', query)
 
 
