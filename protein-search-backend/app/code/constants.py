@@ -8,6 +8,6 @@ METADATA_COLUMNS: dict = {
     "uniprotSequence": 5,
 }
 
-INDEX_PATH = f"data/index_{METADATA_FILE_COUNT}"
-MAPS_PATH = f"data/maps_{METADATA_FILE_COUNT}"
+INDEX_PATH = f"../rust/index_{METADATA_FILE_COUNT}"
+MAPS_PATH = f"../rust/maps_{METADATA_FILE_COUNT}"
 MAX_PROTEINS: int = 214683829
