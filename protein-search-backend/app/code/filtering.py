@@ -15,9 +15,7 @@ def filter_results_by_taxid(results: list, taxid: int, taxid_map_file: str, rank
 
     taxid_info = load_taxid_info_from_bin_file(taxid_map_file, taxid)
     if taxid_info is None:
-        
         return [], ranks
-
     first_line, _, last_line, _ = taxid_info
 
     if last_line < first_result_id or first_line > last_result_id:
@@ -72,13 +70,7 @@ def filter_results_by_length(results: list, min_len: int = 0, max_len: int = 500
         return [], ranks
     
     try:
-        # Returns a standard Python list of integers
-        filtered_results = protein_search.filter_by_length(
-            length_map_file, 
-            results, 
-            min_len,  # target_min
-            max_len   # target_max
-        )
+        filtered_results = protein_search.filter_by_length(length_map_file, results, min_len,max_len)
         if not ranks:
             return filtered_results, ranks
         else:

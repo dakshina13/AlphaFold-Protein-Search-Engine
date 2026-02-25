@@ -9,17 +9,20 @@ NAME_TO_TAXID_FILE = path.join(MAPS_PATH, "map_name_to_taxid.csv")
 TAXID_FILE = path.join(MAPS_PATH, "map_taxid.bin")
 LENGTHS_FILE = path.join(MAPS_PATH, "lengths_1.bin")
 INFTY = 2147483647
-
+YELLOW = "\033[93m"
+RESET = "\033[0m"
 
 def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str = "", limit = INFTY, do_ranked_search: bool = True) -> list:
     start_time: datetime = datetime.now()
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
     if do_ranked_search:
         temp = rank_query(query, limit)
+        if len(filter_str) > 0:
+            # reorder by prot_id for species filtering
+            temp.sort(key=lambda x: x[0])
+
         result = [x[0] for x in temp]
-        #ranks = [x[1] for x in temp]
-        # No need to keep ranks since they are never used again after this point
-        ranks = None
+        ranks = [x[1] for x in temp]
 
     else:
         result = boolean_query(query, limit)
@@ -27,7 +30,9 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
 
     prev_len = len(result)
     now = datetime.now()
-    print(f"[{now.strftime('%H:%M:%S.%f')}] Query finished in {str(now - start_time)}: returned {len(result)} results.")
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Query returned {len(result)} results in {YELLOW}{str(now - start_time)}{RESET}.")
+    if prev_len < 1:
+        return []
 
     if len(filter_str) > 0:
         try:
@@ -39,15 +44,27 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
             print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by Species name \"{filter_str}\"...")
             result, ranks = filter_results_by_species_name(result, filter_str, NAME_TO_TAXID_FILE, TAXID_FILE, ranks)
 
-        print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} (%.1f %%) results."%((prev_len-len(result))/prev_len))
+        print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} results in {YELLOW}{datetime.now()-now}{RESET}.")
 
     prev_len = len(result)
-    if min_len > 0 or max_len < 50000:
-        print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by length [{min_len}, {max_len}]...")
-        result, ranks = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE, ranks)
-        print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} (%.1f %%) results."%((prev_len-len(result))/prev_len))
+    if prev_len < 1:
+        return []
     
-    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {datetime.now() - start_time} and yielded {len(result)} results.")
+    # From here, ranks are no longer needed:
+    if len(filter_str) > 0 and do_ranked_search:
+        # reorder by rank after species filtering
+        temp = [(result[i], ranks[i]) for i in range(len(result))]
+        temp.sort(key=lambda x: x[1], reverse=True)
+        result = [x[0] for x in temp]
+    ranks = None
+
+    if min_len > 0 or max_len < 50000:
+        now = datetime.now()
+        print(f"[{now.strftime('%H:%M:%S.%f')}] Filtering by length [{min_len}, {max_len}]...")
+        result, ranks = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE, ranks)
+        print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} results in {YELLOW}{datetime.now()-now}{RESET}.")
+    
+    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{datetime.now() - start_time}{RESET} and yielded {len(result)} results.")
     return result
 
 
