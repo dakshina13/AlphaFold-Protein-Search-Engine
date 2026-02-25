@@ -19,7 +19,7 @@ use varint_rs::{VarintReader, VarintWriter};
 #[macro_export]
 macro_rules! log_info {
     ($($arg:tt)*) => {
-        println!("[{}] {}", Local::now().format("%Y-%m-%d %H:%M:%S"), format!($($arg)*));
+        println!("[{}] {}", Local::now().format("%Y-%m-%d %H:%M:%S.%f"), format!($($arg)*));
     }
 }
 

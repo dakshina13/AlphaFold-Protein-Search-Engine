@@ -240,11 +240,38 @@ def create_maps_from_bucket(bucket_name: str, num_files: int = METADATA_FILE_COU
 
 
 # Map parsing functions
-def get_protein_name_from_id(protein_id: int) -> str:
-    fs = open(path.join(MAPS_PATH, "map_entry_id.txt"), "r")
-    lines = fs.readlines(protein_id)
+def get_protein_names_from_ids(ids: list) -> list:
+    start_time = datetime.now()
+    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names for {len(ids)} results...")
+    enum = [list(x) for x in enumerate(ids)]
+    enum.sort(key=lambda x: x[1])
+
+    fs = open(path.join(MAPS_PATH, "map_limits.csv"), "r")
+    limits = [list(map(int, line.split(","))) for line in fs.read().splitlines()[1:]]
     fs.close()
-    return lines[-1]
+
+    current_fid = 0
+    lines = None
+    for i in range(len(enum)):
+        _, prot_id = enum[i]
+        while limits[current_fid][2] < prot_id:
+            current_fid += 1
+            lines = None
+
+        if lines == None:
+            try:
+                with open(path.join(MAPS_PATH, f"map_entry_id_{current_fid+1}.txt"), "r") as fs:
+                    lines = fs.readlines()
+            except FileExistsError:
+                print(f"Error: file \"map_entry_id_{current_fid+1}.txt\" does not exist.")
+                break
+
+        enum[i][1] = lines[prot_id - limits[current_fid][1]][:-1]
+
+    enum.sort(key=lambda x: x[0])
+    end_time = datetime.now()
+    print(f"[{end_time.strftime('%H:%M:%S.%f')}] Fetched {len(enum)} ids in {end_time - start_time}.")
+    return [x[1] for x in enum]
 
 
 def load_taxid_info_from_bin_file(bin_file: str, taxid: int) -> tuple[int, int, int, int] | None:
@@ -342,27 +369,22 @@ def get_length(prot_id):
 
 # Filter functions
 def filter_results_by_taxid(results: list, taxid: int, taxid_map_file: str, ranks: list = None) -> list:
-    """Filters search results based on taxid using the taxid map file. Assumes results are a sorted list of protein IDs in ascending order."""
-    
-    if ranks is None:
-        ret_val = []
-    else:
-        ret_val = ([], [])
-    
+    """Filters search results based on taxid using the taxid map file. Assumes results are a sorted list of protein IDs in ascending order."""    
     if len(results) == 0:
-        return ret_val
+        return [], ranks
 
     first_result_id = results[0]
     last_result_id = results[-1]
 
     taxid_info = load_taxid_info_from_bin_file(taxid_map_file, taxid)
     if taxid_info is None:
-        return ret_val
+        
+        return [], ranks
 
     first_line, _, last_line, _ = taxid_info
 
     if last_line < first_result_id or first_line > last_result_id:
-        return ret_val
+        return [], ranks
     
     # Since results and taxid map are both sorted by protein ID, we can use binary search to find the relevant slice of results
     left, right = 0, len(results) - 1
@@ -385,8 +407,8 @@ def filter_results_by_taxid(results: list, taxid: int, taxid_map_file: str, rank
                 end_index += 1
             
 
-            if ranks is None:
-                return results[start_index:end_index + 1]
+            if not ranks:
+                return results[start_index:end_index + 1], ranks
             else:
                 return results[start_index:end_index + 1], ranks[start_index: end_index + 1]
 
@@ -394,15 +416,14 @@ def filter_results_by_taxid(results: list, taxid: int, taxid_map_file: str, rank
 def filter_results_by_species_name(results: list, species_name: str, name_to_taxid_file: str, taxid_map_file: str, ranks: list = None) -> list:
     """Filters search results based on species name by first mapping to taxid and then filtering by taxid."""
 
-    if ranks is None:
-        ret_val = []
-    else:
-        ret_val = ([], [])
-
+    if len(results) < 1:
+        return [], ranks
+    
     row = find_row_in_sorted_csv(name_to_taxid_file, species_name)  # Debug print to verify binary search is working
     if row is None:
         #print(f"Species name '{species_name}' not found in name-to-taxid map.")
-        return ret_val
+        return [], ranks
+    
     else:
         #print(f"Found species '{species_name}' in name-to-taxid map: {row.strip()}")
         taxid = row.strip().split(",")[-1]
@@ -410,6 +431,9 @@ def filter_results_by_species_name(results: list, species_name: str, name_to_tax
 
 
 def filter_results_by_length(results: list, min_len: int = 0, max_len: int = 5000, length_map_file: str = path.join(MAPS_PATH, f"lengths_{METADATA_FILE_COUNT}.bin"), ranks: list = None) -> list:
+    if len(results) < 1:
+        return [], ranks
+    
     try:
         # Returns a standard Python list of integers
         filtered_results = protein_search.filter_by_length(
@@ -418,12 +442,14 @@ def filter_results_by_length(results: list, min_len: int = 0, max_len: int = 500
             min_len,  # target_min
             max_len   # target_max
         )
-        
-        return filtered_results, [ranks[i] for i in range(len(results)) if results[i] in filtered_results]
+        if not ranks:
+            return filtered_results, ranks
+        else:
+            return filtered_results, [ranks[i] for i in range(len(results)) if results[i] in filtered_results]
 
     except IOError as e:
         print(f"Failed to read index file: {e}\nNo filtering performed.")
-        return results
+        return results, ranks
 
 if __name__ == "__main__":
     map_prot_ids_from_bucket("tpadf_metadata_1")
