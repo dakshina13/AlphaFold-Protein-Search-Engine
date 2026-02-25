@@ -2,6 +2,9 @@ import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import "./Home.css";
 
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+
 const Home: React.FC = () => {
   const navigate = useNavigate();
   const [sequenceQuery, setSequenceQuery] = useState("");
@@ -14,19 +17,67 @@ const Home: React.FC = () => {
   const [maxLength, setMaxLength] = useState(MAX_PROTEIN_LENGTH);
   const [isRankedSearch, setIsRankedSearch] = useState(false);
   const [limit, setLimit] = useState(10);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleSearch = () => {
-    // Build search parameters
-    const params = new URLSearchParams();
-    if (sequenceQuery) params.append("sequence", sequenceQuery);
-    if (metadataQuery) params.append("metadata", metadataQuery);
-    params.append("minLength", minLength.toString());
-    params.append("maxLength", maxLength.toString());
-    params.append("ranked", isRankedSearch.toString());
-    params.append("limit", limit.toString());
+  const handleSearch = async () => {
+    setIsLoading(true);
+    setError(null);
 
-    // Navigate to search results (adjust route as needed)
-    navigate(`/search?${params.toString()}`);
+    try {
+      // Build API query parameters
+      const apiParams = new URLSearchParams();
+
+      apiParams.append("q", sequenceQuery);
+      apiParams.append("species", metadataQuery);
+      apiParams.append("limit", "10");
+      apiParams.append("offset", "0");
+      apiParams.append("min_len", minLength.toString());
+      apiParams.append("max_len", maxLength.toString());
+      apiParams.append("search_limit", limit.toString());
+      apiParams.append("do_ranked_search", isRankedSearch.toString());
+      // Add species parameter if needed
+      // apiParams.append("species", "7");
+
+      // Call backend API
+      const response = await fetch(
+        `${API_BASE_URL}/api/v1/search?${apiParams.toString()}`,
+        {
+          method: "GET",
+          headers: {
+            accept: "application/json",
+          },
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error(`Search failed: ${response.statusText}`);
+      }
+
+      const results = await response.json();
+
+      // Navigate to search results page with the results
+      navigate("/search", {
+        state: {
+          results,
+          query: sequenceQuery,
+          metadata: metadataQuery,
+          searchParams: {
+            minLength,
+            maxLength,
+            isRankedSearch,
+            limit,
+          },
+        },
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "An error occurred during search",
+      );
+      console.error("Search error:", err);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -185,9 +236,14 @@ const Home: React.FC = () => {
               </select>
             </div>
 
-            <button className="search-button" onClick={handleSearch}>
-              🔍 Search Proteins
+            <button
+              className="search-button"
+              onClick={handleSearch}
+              disabled={isLoading}
+            >
+              {isLoading ? "🔄 Searching..." : "🔍 Search Proteins"}
             </button>
+            {error && <div className="error-message">{error}</div>}
           </div>
         </div>
       </div>

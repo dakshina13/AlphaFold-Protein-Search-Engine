@@ -10,6 +10,6 @@ export interface SearchResult {
 }
 
 export interface SearchResponse {
-  results: SearchResult[];
+  results: string[];
   total?: number;
 }
