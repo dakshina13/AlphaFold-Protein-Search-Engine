@@ -152,7 +152,7 @@ impl<const N: usize> NgramSearcher<N> {
         target_term: [u8; N],
         num_docs: usize,
     ) -> Result<TermPositions> {
-        let slices = self.get_term_postings_slices(target_term)?;
+        let slices = self.get_term_postings_slices(target_term, None)?;
         let mut counts = vec![0u32; num_docs];
         for (_, slice) in &slices {
             let mut c = Cursor::new(slice);
@@ -229,7 +229,7 @@ impl<const N: usize> NgramSearcher<N> {
         0
     }
 
-    pub fn get_term_postings_slices(&self, target_term: [u8; N]) -> Result<Vec<(u16, &[u8])>> {
+    pub fn get_term_postings_slices(&self, target_term: [u8; N], pos_filter: Option<u16>) -> Result<Vec<(u16, &[u8])>> {
         let starts = &self.starts_mmap;
         let es = N + 8;
         let num = starts.len() / es;
@@ -260,7 +260,34 @@ impl<const N: usize> NgramSearcher<N> {
             } else {
                 self.offset_mmap.len() / 10
             };
-            for i in s..e {
+
+            let (start_idx, end_idx) = if let Some(target_p) = pos_filter {
+                // Binary search for the specific position
+                let mut low_p = s;
+                let mut high_p = e;
+                let mut found_p = None;
+                while low_p < high_p {
+                    let mid_p = low_p + (high_p - low_p) / 2;
+                    let p = u16::from_le_bytes(self.offset_mmap[mid_p * 10..mid_p * 10 + 2].try_into().unwrap());
+                    match p.cmp(&target_p) {
+                        Ordering::Equal => {
+                            found_p = Some(mid_p);
+                            break;
+                        }
+                        Ordering::Less => low_p = mid_p + 1,
+                        Ordering::Greater => high_p = mid_p,
+                    }
+                }
+                if let Some(mid_p) = found_p {
+                    (mid_p, mid_p + 1)
+                } else {
+                    return Ok(vec![]);
+                }
+            } else {
+                (s, e)
+            };
+
+            for i in start_idx..end_idx {
                 let p =
                     u16::from_le_bytes(self.offset_mmap[i * 10..i * 10 + 2].try_into().unwrap());
                 let off = u64::from_le_bytes(
@@ -686,14 +713,20 @@ impl WildcardSearcher {
 
         let segment_postings: Vec<Vec<Vec<(u16, &[u8])>>> = segments
             .iter()
-            .map(|choices| {
+            .enumerate()
+            .map(|(i, choices)| {
+                let pos_filter = if i == 0 && starts_with_anchor && !is_var_gap[0] {
+                    Some(min_gaps[0] as u16)
+                } else {
+                    None
+                };
                 choices
                     .iter()
                     .map(|s| match s.len() {
-                        1 => self.s1.get_term_postings_slices(s.as_bytes()[0..1].try_into().unwrap()),
-                        2 => self.s2.get_term_postings_slices(s.as_bytes()[0..2].try_into().unwrap()),
-                        3 => self.s3.get_term_postings_slices(s.as_bytes()[0..3].try_into().unwrap()),
-                        _ => self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap()),
+                        1 => self.s1.get_term_postings_slices(s.as_bytes()[0..1].try_into().unwrap(), pos_filter),
+                        2 => self.s2.get_term_postings_slices(s.as_bytes()[0..2].try_into().unwrap(), pos_filter),
+                        3 => self.s3.get_term_postings_slices(s.as_bytes()[0..3].try_into().unwrap(), pos_filter),
+                        _ => self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap(), pos_filter),
                     })
                     .collect::<Result<Vec<_>>>()
             })
