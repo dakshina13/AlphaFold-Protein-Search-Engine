@@ -971,6 +971,83 @@ mod tests {
     }
 }
 
+pub fn check_index_integrity(root: &str) -> Result<()> {
+    let ngrams = ["unigram", "bigram", "trigram", "fourgram"];
+    let sizes = [1, 2, 3, 4];
+
+    for (&name, &n) in ngrams.iter().zip(sizes.iter()) {
+        log_info!("Checking integrity for {}...", name);
+        let root_path = Path::new(root);
+        
+        let data_path = root_path.join(format!("{}.data", name));
+        let offset_path = root_path.join(format!("{}.offsets", name));
+        let starts_path = root_path.join(format!("{}.starts", name));
+
+        if !data_path.exists() || !offset_path.exists() || !starts_path.exists() {
+            println!("  Skipping {}: One or more files missing.", name);
+            continue;
+        }
+
+        let data_mmap = unsafe { Mmap::map(&StdFile::open(data_path)?)? };
+        let offset_mmap = unsafe { Mmap::map(&StdFile::open(offset_path)?)? };
+        let starts_mmap = unsafe { Mmap::map(&StdFile::open(starts_path)?)? };
+
+        let num_entries = offset_mmap.len() / 10;
+        let data_len = data_mmap.len() as u64;
+
+        let mut errors = 0;
+        let mut last_offset = 0u64;
+
+        // Check Offsets
+        for i in 0..num_entries {
+            let off = u64::from_le_bytes(offset_mmap[i * 10 + 2..i * 10 + 10].try_into().unwrap());
+            
+            if off < last_offset {
+                if errors < 10 {
+                    println!("  [ERROR] {} offsets: Entry {} has offset {} which is less than previous offset {}", name, i, off, last_offset);
+                }
+                errors += 1;
+            }
+            
+            if off > data_len {
+                if errors < 10 {
+                    println!("  [ERROR] {} offsets: Entry {} has offset {} which exceeds data file size {}", name, i, off, data_len);
+                }
+                errors += 1;
+            }
+            last_offset = off;
+        }
+
+        // Check Starts
+        let es = n + 8;
+        let num_starts = starts_mmap.len() / es;
+        let mut last_idx = 0usize;
+        for i in 0..num_starts {
+            let idx = u64::from_le_bytes(starts_mmap[i * es + n..i * es + n + 8].try_into().unwrap()) as usize;
+            if i > 0 && idx < last_idx {
+                if errors < 10 {
+                    println!("  [ERROR] {} starts: Entry {} has index {} which is not greater than previous index {}", name, i, idx, last_idx);
+                }
+                errors += 1;
+            }
+            if idx >= num_entries {
+                if errors < 10 {
+                    println!("  [ERROR] {} starts: Entry {} has index {} which exceeds total offset entries {}", name, i, idx, num_entries);
+                }
+                errors += 1;
+            }
+            last_idx = idx;
+        }
+
+        if errors == 0 {
+            println!("  {} index is VALID ({} entries, {} bytes data).", name, num_entries, data_len);
+        } else {
+            println!("  {} index is CORRUPTED with {} errors.", name, errors);
+        }
+    }
+    Ok(())
+}
+
 pub async fn save_lengths(files: &[String], root: &str) -> Result<()> {
     let path = Path::new(root).join("lengths.bin");
     if path.exists() {

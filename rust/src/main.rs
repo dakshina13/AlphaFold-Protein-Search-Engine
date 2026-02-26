@@ -33,7 +33,7 @@ async fn main() -> Result<()> {
     println!("Protein Sequence CLI");
     println!("Current Index Root: {}", root);
     println!("Current Metadata Dir: {}", metadata_dir);
-    println!("Commands: set_index_root <path>, set_metadata_dir <path>, index_local, index_gcs [limit], index_gcs_1 [limit], index_gcs_2 [limit], search <query> [limit], rank <query> [limit], exit");
+    println!("Commands: set_index_root <path>, set_metadata_dir <path>, index_local, index_gcs [limit], index_gcs_1 [limit], index_gcs_2 [limit], search <query> [limit], rank <query> [limit], check_index [root], exit");
 
     loop {
         let readline = rl.readline(">> ");
@@ -176,8 +176,14 @@ async fn main() -> Result<()> {
                         }
                         Err(e) => println!("Error loading index from {}: {}", root, e),
                     }
+                } else if input.starts_with("check_index") {
+                    let parts: Vec<&str> = input.split_whitespace().collect();
+                    let target_root = if parts.len() > 1 { parts[1] } else { &root };
+                    if let Err(e) = check_index_integrity(target_root) {
+                        println!("Integrity check failed: {}", e);
+                    }
                 } else {
-                    println!("Unknown command. Available commands: set_index_root, set_metadata_dir, index_local, index_gcs, index_gcs_1, index_gcs_2, search, rank, exit");
+                    println!("Unknown command. Available commands: set_index_root, set_metadata_dir, index_local, index_gcs, index_gcs_1, index_gcs_2, search, rank, check_index, exit");
                 }
             }
             Err(ReadlineError::Interrupted) => {
