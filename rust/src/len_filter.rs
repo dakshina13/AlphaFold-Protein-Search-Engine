@@ -157,6 +157,7 @@ pub fn create_lengths_index_from_file(input_file: &str, output_file: &str) -> Re
 
 
 // Example usage
+#[allow(dead_code)]
 fn test() -> Result<()> {
     // You can test the function here
     //create_lengths_index_from_file("../../maps/index_1-lengths.bin", "../../maps/lengths_1.bin")?;
