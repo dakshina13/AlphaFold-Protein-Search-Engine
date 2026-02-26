@@ -455,22 +455,62 @@ impl WildcardSearcher {
         }
     }
 
-    fn evaluate(&self, expr: &BooleanExpr) -> Result<Vec<u64>> {
+    fn estimate_count(&self, expr: &BooleanExpr) -> usize {
         match expr {
-            BooleanExpr::Pattern(p) => self.search_internal(p, None),
+            BooleanExpr::Pattern(p) => {
+                let (segments, _, _, _, _) = Self::parse_to_segments(p);
+                if segments.is_empty() {
+                    return 0;
+                }
+                segments
+                    .iter()
+                    .map(|choices| {
+                        choices
+                            .iter()
+                            .map(|s| match s.len() {
+                                1 => self.s1.get_term_count(s.as_bytes()[0..1].try_into().unwrap()),
+                                2 => self.s2.get_term_count(s.as_bytes()[0..2].try_into().unwrap()),
+                                3 => self.s3.get_term_count(s.as_bytes()[0..3].try_into().unwrap()),
+                                _ => self.s4.get_term_count(s.as_bytes()[0..4].try_into().unwrap()),
+                            })
+                            .sum::<usize>()
+                    })
+                    .min()
+                    .unwrap_or(0)
+            }
+            BooleanExpr::And(l, r) => self.estimate_count(l).min(self.estimate_count(r)),
+            BooleanExpr::Or(l, r) => self.estimate_count(l) + self.estimate_count(r),
+            BooleanExpr::AndNot(l, _r) => self.estimate_count(l),
+        }
+    }
+
+    fn evaluate(&self, expr: &BooleanExpr, filter: Option<&[u64]>) -> Result<Vec<u64>> {
+        match expr {
+            BooleanExpr::Pattern(p) => self.search_internal(p, None, filter),
             BooleanExpr::And(l, r) => {
-                let left = self.evaluate(l)?;
-                let right = self.evaluate(r)?;
-                Ok(Self::intersect(&left, &right))
+                let (rare, other) = if self.estimate_count(l) <= self.estimate_count(r) {
+                    (l, r)
+                } else {
+                    (r, l)
+                };
+                let left = self.evaluate(rare, filter)?;
+                if left.is_empty() {
+                    return Ok(Vec::new());
+                }
+                self.evaluate(other, Some(&left))
             }
             BooleanExpr::Or(l, r) => {
-                let left = self.evaluate(l)?;
-                let right = self.evaluate(r)?;
+                // OR can also use the filter, but it must be passed to both sides
+                let left = self.evaluate(l, filter)?;
+                let right = self.evaluate(r, filter)?;
                 Ok(Self::union(&left, &right))
             }
             BooleanExpr::AndNot(l, r) => {
-                let left = self.evaluate(l)?;
-                let right = self.evaluate(r)?;
+                let left = self.evaluate(l, filter)?;
+                if left.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let right = self.evaluate(r, Some(&left))?;
                 Ok(Self::difference(&left, &right))
             }
         }
@@ -665,7 +705,7 @@ impl WildcardSearcher {
     pub fn search(&self, query: &str, limit: Option<usize>) -> Result<Vec<u64>> {
         let q = query.trim();
         if !q.contains('&') && !q.contains('~') && (q.contains('.') || q.contains('*')) {
-            let res = self.search_internal(q, limit)?;
+            let res = self.search_internal(q, limit, None)?;
             if !res.is_empty() {
                 return Ok(res);
             }
@@ -682,17 +722,17 @@ impl WildcardSearcher {
                     tokens[pos]
                 ));
             }
-            let mut res = self.evaluate(&expr)?;
+            let mut res = self.evaluate(&expr, None)?;
             if let Some(l) = limit {
                 res.truncate(l);
             }
             Ok(res)
         } else {
-            self.search_internal(q, limit)
+            self.search_internal(q, limit, None)
         }
     }
 
-    fn search_internal(&self, query: &str, limit: Option<usize>) -> Result<Vec<u64>> {
+    fn search_internal(&self, query: &str, limit: Option<usize>, doc_filter: Option<&[u64]>) -> Result<Vec<u64>> {
         let mut q = query.trim();
         let starts_with_anchor = q.starts_with('^');
         if starts_with_anchor {
@@ -768,6 +808,23 @@ impl WildcardSearcher {
         }
         candidate_docs.sort_unstable();
         candidate_docs.dedup();
+
+        // Filter optimization
+        if let Some(f) = doc_filter {
+            candidate_docs = Self::intersect(&candidate_docs, f);
+        }
+
+        if candidate_docs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Fast Path: If it's just a simple sequence with no anchors or wildcards, return now.
+        if segments.len() == 1 && !starts_with_anchor && !ends_with_anchor && !trailing_cv && trailing_cg == 0 {
+            if let Some(l) = limit {
+                candidate_docs.truncate(l);
+            }
+            return Ok(candidate_docs);
+        }
 
         let mut results = Vec::new();
         let max_m = limit.unwrap_or(usize::MAX);
