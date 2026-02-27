@@ -500,6 +500,7 @@ impl WildcardSearcher {
                 self.evaluate(other, Some(&left))
             }
             BooleanExpr::Or(l, r) => {
+                // OR can also use the filter, but it must be passed to both sides
                 let left = self.evaluate(l, filter)?;
                 let right = self.evaluate(r, filter)?;
                 Ok(Self::union(&left, &right))
@@ -900,6 +901,23 @@ impl WildcardSearcher {
                     .collect::<Result<Vec<_>>>()
             })
             .collect::<Result<Vec<_>>>()?;
+
+        // Filter optimization
+        if let Some(f) = doc_filter {
+            candidate_docs = Self::intersect(&candidate_docs, f);
+        }
+
+        if candidate_docs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Fast Path: If it's just a simple sequence with no anchors or wildcards, return now.
+        if segments.len() == 1 && !starts_with_anchor && !ends_with_anchor && !trailing_cv && trailing_cg == 0 {
+            if let Some(l) = limit {
+                candidate_docs.truncate(l);
+            }
+            return Ok(candidate_docs);
+        }
 
         let mut results = Vec::new();
         let max_m = limit.unwrap_or(usize::MAX);
