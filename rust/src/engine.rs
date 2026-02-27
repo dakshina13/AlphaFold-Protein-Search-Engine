@@ -876,15 +876,25 @@ impl WildcardSearcher {
 
         // Pre-fetch posting slices for all unique segments once
         let unique_segment_postings: Vec<Vec<Vec<(u16, &[u8])>>> = unique_segments.iter()
-            .map(|choices| {
+            .enumerate()
+            .map(|(u_idx, choices)| {
+                // Determine if this unique segment ever appears as an anchored first segment
+                let mut pos_filter = None;
+                for (s_idx, &u_ref_idx) in segment_to_unique.iter().enumerate() {
+                    if u_ref_idx == u_idx && s_idx == 0 && starts_with_anchor && !is_var_gap[0] {
+                        pos_filter = Some(min_gaps[0] as u16);
+                        break;
+                    }
+                }
+
                 choices.iter()
                     .map(|s| {
                         let term_bytes = s.as_bytes();
                         match s.len() {
-                            1 => self.s1.get_term_postings_slices(term_bytes[0..1].try_into().unwrap(), None),
-                            2 => self.s2.get_term_postings_slices(term_bytes[0..2].try_into().unwrap(), None),
-                            3 => self.s3.get_term_postings_slices(term_bytes[0..3].try_into().unwrap(), None),
-                            _ => self.s4.get_term_postings_slices(term_bytes[0..4].try_into().unwrap(), None),
+                            1 => self.s1.get_term_postings_slices(term_bytes[0..1].try_into().unwrap(), pos_filter),
+                            2 => self.s2.get_term_postings_slices(term_bytes[0..2].try_into().unwrap(), pos_filter),
+                            3 => self.s3.get_term_postings_slices(term_bytes[0..3].try_into().unwrap(), pos_filter),
+                            _ => self.s4.get_term_postings_slices(term_bytes[0..4].try_into().unwrap(), pos_filter),
                         }
                     })
                     .collect::<Result<Vec<_>>>()
