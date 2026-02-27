@@ -52,8 +52,33 @@ fn search_ranked(py: Python<'_>, index_root: &str, query: &str, limit: usize) ->
     .map_err(to_pyerr)
 }
 
+#[pyclass]
+pub struct ProteinSearcher {
+    inner: WildcardSearcher,
+}
+
+#[pymethods]
+impl ProteinSearcher {
+    #[new]
+    fn new(index_root: &str) -> PyResult<Self> {
+        let ws = WildcardSearcher::new(index_root).map_err(to_pyerr)?;
+        Ok(Self { inner: ws })
+    }
+
+    #[pyo3(signature = (query, limit=None))]
+    fn search(&self, py: Python<'_>, query: &str, limit: Option<usize>) -> PyResult<Vec<u64>> {
+        py.allow_threads(|| self.inner.search(query, limit)).map_err(to_pyerr)
+    }
+
+    #[pyo3(signature = (query, limit=10))]
+    fn search_ranked(&self, py: Python<'_>, query: &str, limit: usize) -> PyResult<Vec<(u64, f32)>> {
+        py.allow_threads(|| self.inner.search_ranked(query, limit)).map_err(to_pyerr)
+    }
+}
+
 #[pymodule]
 fn protein_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<ProteinSearcher>()?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(filter_by_length, m)?)?;
     m.add_function(wrap_pyfunction!(search_ranked, m)?)?;

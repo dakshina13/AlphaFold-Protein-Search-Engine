@@ -795,29 +795,25 @@ impl WildcardSearcher {
         
         // Parallel bitset generation over all slices of the rarest segment
         let all_slices: Vec<&[u8]> = segment_postings[rarest_idx].iter().flatten().map(|(_, s)| *s).collect();
-        let bitsets: Vec<Vec<u64>> = all_slices.par_iter()
-            .map(|slice| {
-                let mut local_bitset = vec![0u64; (num_docs + 63) / 64];
-                let mut c = Cursor::new(*slice);
-                let mut last = 0u64;
-                while (c.position() as usize) < slice.len() {
-                    if let Ok(d) = c.read_u64_varint() {
-                        last += d;
-                        if (last as usize) < num_docs {
-                            local_bitset[last as usize / 64] |= 1 << (last % 64);
-                        }
-                    } else { break; }
-                }
-                local_bitset
-            })
-            .collect();
-        
-        let mut bitset = vec![0u64; (num_docs + 63) / 64];
-        for b in bitsets {
-            for (i, w) in b.iter().enumerate() {
-                bitset[i] |= w;
+        let bitset_atomic: Vec<std::sync::atomic::AtomicU64> = (0..(num_docs + 63) / 64)
+            .map(|_| std::sync::atomic::AtomicU64::new(0)).collect();
+
+        all_slices.par_iter().for_each(|slice| {
+            let mut c = Cursor::new(*slice);
+            let mut last = 0u64;
+            while (c.position() as usize) < slice.len() {
+                if let Ok(d) = c.read_u64_varint() {
+                    last += d;
+                    if (last as usize) < num_docs {
+                        let word_idx = last as usize / 64;
+                        let bit_idx = last % 64;
+                        bitset_atomic[word_idx].fetch_or(1 << bit_idx, std::sync::atomic::Ordering::Relaxed);
+                    }
+                } else { break; }
             }
-        }
+        });
+        
+        let bitset: Vec<u64> = bitset_atomic.into_iter().map(|a| a.into_inner()).collect();
 
         let mut min_query_len = 0;
         for (i, choices) in segments.iter().enumerate() {
