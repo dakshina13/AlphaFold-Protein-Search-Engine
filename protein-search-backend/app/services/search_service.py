@@ -84,7 +84,11 @@ class SearchService:
         species: str = "",
         do_ranked_search: bool = True
     ) -> List[str]:
-        preliminary_results = protein_search(query, min_len, max_len, species, search_limit, do_ranked_search)
-        results = get_protein_names_from_ids(preliminary_results)
-        show_results(results)
-        return results
+        try:
+            preliminary_results = protein_search(query, min_len, max_len, species, search_limit, do_ranked_search)
+            results = get_protein_names_from_ids(preliminary_results)
+            show_results(results)
+            return results
+        except Exception as e:
+            print(f"Error during protein search: {e}")
+            return []

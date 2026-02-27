@@ -20,9 +20,6 @@ gcloud storage cp gs://tpadf_metadata_1/index_450/*.offsets .
 gcloud storage cp gs://tpadf_metadata_1/index_450/*igram.data .
 ln -s /mnt/ssd1/index_450/fourgram.data .
 
-mkdir -p /mnt/ssd2/index_1
-cd /mnt/ssd2/index_1
-gcloud storage cp gs://tpadf_metadata_1/index_1/* .
-
-cd ~/rust
-cargo run --release
+mkdir -p /mnt/ssd1/maps_450
+cd /mnt/ssd1/maps_450
+gcloud storage cp gs://tpadf_metadata_1/maps_450/* .

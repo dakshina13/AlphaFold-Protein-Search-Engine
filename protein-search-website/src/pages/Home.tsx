@@ -20,6 +20,14 @@ const Home: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const handleRankedSearch = async () => {
+    setIsRankedSearch(true);
+    handleSearch();
+  };
+  const handleNormalSearch = async () => {
+    setIsRankedSearch(false);
+    handleSearch();
+  };
   const handleSearch = async () => {
     setIsLoading(true);
     setError(null);
@@ -95,37 +103,6 @@ const Home: React.FC = () => {
             <h2>Search Parameters</h2>
 
             <div className="input-group">
-              <label className="input-label">Search Mode</label>
-              <p className="input-description">
-                Choose between normal search or ranked search with relevance
-                scoring
-              </p>
-              <div
-                className={`toggle-container ${isRankedSearch ? "ranked" : ""}`}
-                onClick={() => setIsRankedSearch(!isRankedSearch)}
-              >
-                <button
-                  className={`toggle-option ${!isRankedSearch ? "active" : ""}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsRankedSearch(false);
-                  }}
-                >
-                  Normal Search
-                </button>
-                <button
-                  className={`toggle-option ${isRankedSearch ? "active" : ""}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsRankedSearch(true);
-                  }}
-                >
-                  Ranked Search
-                </button>
-              </div>
-            </div>
-
-            <div className="input-group">
               <label htmlFor="sequence-search" className="input-label">
                 Sequence Search
               </label>
@@ -143,21 +120,43 @@ const Home: React.FC = () => {
               />
             </div>
 
-            <div className="input-group">
-              <label htmlFor="metadata-search" className="input-label">
-                Metadata Search
-              </label>
-              <p className="input-description">
-                Search by protein name, gene name, organism, or UniProt ID
-              </p>
-              <input
-                id="metadata-search"
-                type="text"
-                className="search-input"
-                placeholder="e.g., Hemoglobin, TP53, Homo sapiens"
-                value={metadataQuery}
-                onChange={(e) => setMetadataQuery(e.target.value)}
-              />
+            <div className="input-group-row">
+              <div className="input-group">
+                <label htmlFor="metadata-search" className="input-label">
+                  Metadata Search
+                </label>
+                <p className="input-description">
+                  Search by organism name or Taxonamy ID
+                </p>
+                <input
+                  id="metadata-search"
+                  type="text"
+                  className="search-input"
+                  placeholder="e.g., Homo sapiens, 209154"
+                  value={metadataQuery}
+                  onChange={(e) => setMetadataQuery(e.target.value)}
+                />
+              </div>
+              <div className="input-group">
+                <label htmlFor="limit-select" className="input-label">
+                  Results Limit
+                </label>
+                <p className="input-description">
+                  Maximum number of results to return
+                </p>
+                <select
+                  id="limit-select"
+                  className="search-input limit-select"
+                  value={limit}
+                  onChange={(e) => setLimit(parseInt(e.target.value))}
+                >
+                  <option value={10}>10 results</option>
+                  <option value={20}>20 results</option>
+                  <option value={50}>50 results</option>
+                  <option value={100}>100 results</option>
+                  <option value={1000}>1000 results</option>
+                </select>
+              </div>
             </div>
 
             <div className="input-group">
@@ -213,34 +212,29 @@ const Home: React.FC = () => {
               </div>
             </div>
 
-            <div className="input-group">
-              <label htmlFor="limit-select" className="input-label">
-                Results Limit
-              </label>
-              <p className="input-description">
-                Maximum number of results to return
-              </p>
-              <select
-                id="limit-select"
-                className="search-input limit-select"
-                value={limit}
-                onChange={(e) => setLimit(parseInt(e.target.value))}
-              >
-                <option value={10}>10 results</option>
-                <option value={20}>20 results</option>
-                <option value={50}>50 results</option>
-                <option value={100}>100 results</option>
-                <option value={1000}>1000 results</option>
-              </select>
-            </div>
-
-            <button
-              className="search-button"
-              onClick={handleSearch}
-              disabled={isLoading}
-            >
-              {isLoading ? "🔄 Searching..." : "🔍 Search Proteins"}
-            </button>
+            {!isLoading && (
+              <div className="button-group">
+                <button
+                  className="search-button"
+                  onClick={handleNormalSearch}
+                  disabled={isLoading}
+                >
+                  Normal Search
+                </button>
+                <button
+                  className="search-button"
+                  onClick={handleRankedSearch}
+                  disabled={isLoading}
+                >
+                  Ranked Search
+                </button>
+              </div>
+            )}
+            {isLoading && (
+              <div className="button-group">
+                <p className="input-label">Searching...</p>
+              </div>
+            )}
             {error && <div className="error-message">{error}</div>}
           </div>
         </div>
