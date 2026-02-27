@@ -516,6 +516,7 @@ impl WildcardSearcher {
         }
     }
 
+    #[allow(dead_code)]
     fn intersect(a: &[u64], b: &[u64]) -> Vec<u64> {
         let mut res = Vec::new();
         let (mut i, mut j) = (0, 0);
@@ -791,23 +792,105 @@ impl WildcardSearcher {
             return Ok(Vec::new());
         }
 
+        let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(215_000_000);
+        
+        // Parallel bitset generation over all slices of the rarest segment
+        let all_slices: Vec<&[u8]> = segment_postings[rarest_idx].iter().flatten().map(|(_, s)| *s).collect();
+        let bitset_atomic: Vec<std::sync::atomic::AtomicU64> = (0..(num_docs + 63) / 64)
+            .map(|_| std::sync::atomic::AtomicU64::new(0)).collect();
+
+        all_slices.par_iter().for_each(|slice| {
+            let mut c = Cursor::new(*slice);
+            let mut last = 0u64;
+            while (c.position() as usize) < slice.len() {
+                if let Ok(d) = c.read_u64_varint() {
+                    last += d;
+                    if (last as usize) < num_docs {
+                        let word_idx = last as usize / 64;
+                        let bit_idx = last % 64;
+                        bitset_atomic[word_idx].fetch_or(1 << bit_idx, std::sync::atomic::Ordering::Relaxed);
+                    }
+                } else { break; }
+            }
+        });
+        
+        let bitset: Vec<u64> = bitset_atomic.into_iter().map(|a| a.into_inner()).collect();
+
+        let mut min_query_len = 0;
+        for (i, choices) in segments.iter().enumerate() {
+            min_query_len += choices[0].len() as u16;
+            min_query_len += min_gaps[i] as u16;
+        }
+        min_query_len += trailing_cg as u16;
+
         let mut candidate_docs = Vec::new();
-        for slices in &segment_postings[rarest_idx] {
-            for (_, slice) in slices {
-                let mut c = Cursor::new(slice);
-                let mut last = 0;
-                while (c.position() as usize) < slice.len() {
-                    if let Ok(d) = c.read_u64_varint() {
-                        last += d;
-                        candidate_docs.push(last);
+        if let Some(filter) = doc_filter {
+            for &id in filter {
+                let idx = id as usize;
+                if idx < num_docs && (bitset[idx / 64] & (1 << (idx % 64))) != 0 {
+                    if let Some(ref l_mmap) = self.lengths {
+                        let tl = u16::from_le_bytes(l_mmap[idx * 2..idx * 2 + 2].try_into().unwrap());
+                        if tl >= min_query_len {
+                            candidate_docs.push(id);
+                        }
                     } else {
-                        break;
+                        candidate_docs.push(id);
                     }
                 }
             }
+        } else {
+            for (i, &word) in bitset.iter().enumerate() {
+                if word == 0 { continue; }
+                let mut temp = word;
+                while temp != 0 {
+                    let b = temp.trailing_zeros();
+                    let d = i * 64 + b as usize;
+                    if d >= num_docs { break; }
+                    if let Some(ref l_mmap) = self.lengths {
+                        let tl = u16::from_le_bytes(l_mmap[d * 2..d * 2 + 2].try_into().unwrap());
+                        if tl >= min_query_len {
+                            candidate_docs.push(d as u64);
+                        }
+                    } else {
+                        candidate_docs.push(d as u64);
+                    }
+                    temp &= !(1 << b);
+                }
+            }
         }
-        candidate_docs.sort_unstable();
-        candidate_docs.dedup();
+
+        if candidate_docs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Deduplicate segments for verification
+        let mut unique_segments = Vec::new();
+        let mut segment_to_unique = Vec::new();
+        for s in &segments {
+            if let Some(pos) = unique_segments.iter().position(|u| *u == s) {
+                segment_to_unique.push(pos);
+            } else {
+                segment_to_unique.push(unique_segments.len());
+                unique_segments.push(s);
+            }
+        }
+
+        // Pre-fetch posting slices for all unique segments once
+        let unique_segment_postings: Vec<Vec<Vec<(u16, &[u8])>>> = unique_segments.iter()
+            .map(|choices| {
+                choices.iter()
+                    .map(|s| {
+                        let term_bytes = s.as_bytes();
+                        match s.len() {
+                            1 => self.s1.get_term_postings_slices(term_bytes[0..1].try_into().unwrap(), None),
+                            2 => self.s2.get_term_postings_slices(term_bytes[0..2].try_into().unwrap(), None),
+                            3 => self.s3.get_term_postings_slices(term_bytes[0..3].try_into().unwrap(), None),
+                            _ => self.s4.get_term_postings_slices(term_bytes[0..4].try_into().unwrap(), None),
+                        }
+                    })
+                    .collect::<Result<Vec<_>>>()
+            })
+            .collect::<Result<Vec<_>>>()?;
 
         // Filter optimization
         if let Some(f) = doc_filter {
@@ -829,6 +912,14 @@ impl WildcardSearcher {
         let mut results = Vec::new();
         let max_m = limit.unwrap_or(usize::MAX);
 
+        // Fast Path: If it's just a simple sequence with no anchors or wildcards, return now.
+        if segments.len() == 1 && !starts_with_anchor && !ends_with_anchor && !trailing_cv && trailing_cg == 0 {
+            if let Some(l) = limit {
+                candidate_docs.truncate(l);
+            }
+            return Ok(candidate_docs);
+        }
+
         let chunk_size = 100_000;
         for chunk in candidate_docs.chunks(chunk_size) {
             let num_threads = rayon::current_num_threads();
@@ -837,49 +928,57 @@ impl WildcardSearcher {
             let chunk_results: Vec<u64> = chunk.par_chunks(sub_chunk_size.max(1))
                 .flat_map(|sub_chunk| {
                     let mut sub_results = Vec::new();
-                    let mut cursors: Vec<Vec<PostingCursor>> = segment_postings.iter()
+                    // Create cursors from pre-fetched slices
+                    let mut unique_cursors: Vec<Vec<PostingCursor>> = unique_segment_postings.iter()
                         .map(|choices| {
                             choices.iter()
-                                .flat_map(|slices| slices.iter().map(|(p, s)| PostingCursor::new(*p, s)))
+                                .flatten()
+                                .map(|(p, slice)| PostingCursor::new(*p, slice))
                                 .collect()
                         })
                         .collect();
                     
                     for &id in sub_chunk {
-                        let mut pos_lists = Vec::with_capacity(segments.len());
+                        let mut unique_pos_lists = Vec::with_capacity(unique_segments.len());
                         let mut possible = true;
-                        for i in 0..segments.len() {
+                        for i in 0..unique_segments.len() {
                             let mut doc_positions = Vec::new();
-                            for cursor in &mut cursors[i] {
+                            for cursor in &mut unique_cursors[i] {
                                 if cursor.advance_to(id) {
                                     doc_positions.push(cursor.pos);
                                 }
                             }
-                            if doc_positions.is_empty() {
+                            
+                            let required_count = segment_to_unique.iter().filter(|&&idx| idx == i).count();
+                            if doc_positions.len() < required_count {
                                 possible = false;
                                 break;
                             }
+                            
                             doc_positions.sort_unstable();
-                            pos_lists.push(doc_positions);
+                            unique_pos_lists.push(doc_positions);
                         }
                         if !possible {
                             continue;
                         }
 
-                        let pos_refs: Vec<&[u16]> = pos_lists.iter().map(|v| v.as_slice()).collect();
+                        let pos_lists: Vec<&[u16]> = segment_to_unique.iter()
+                            .map(|&idx| unique_pos_lists[idx].as_slice())
+                            .collect();
+
                         if starts_with_anchor {
                             if !is_var_gap[0] {
-                                if pos_refs[0].binary_search(&(min_gaps[0] as u16)).is_err() {
+                                if pos_lists[0].binary_search(&(min_gaps[0] as u16)).is_err() {
                                     continue;
                                 }
                             } else {
-                                if *pos_refs[0].last().unwrap() < min_gaps[0] as u16 {
+                                if *pos_lists[0].last().unwrap() < min_gaps[0] as u16 {
                                     continue;
                                 }
                             }
                         }
 
-                        if Self::check_match(0, 0, &segments, &pos_refs, &min_gaps, &is_var_gap) {
+                        if Self::check_match(0, 0, &segments, &pos_lists, &min_gaps, &is_var_gap) {
                             if ends_with_anchor {
                                 if let Some(ref l_mmap) = self.lengths {
                                     let tl = u16::from_le_bytes(
@@ -888,7 +987,7 @@ impl WildcardSearcher {
                                             .unwrap(),
                                     );
                                     let mut found_end = false;
-                                    for &p_last in pos_refs.last().unwrap().iter() {
+                                    for &p_last in pos_lists.last().unwrap().iter() {
                                         let last_end = p_last + segments.last().unwrap()[0].len() as u16;
                                         if trailing_cv {
                                             if tl >= last_end + trailing_cg as u16 {

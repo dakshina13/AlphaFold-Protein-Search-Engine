@@ -12,6 +12,9 @@ INFTY = 2147483647
 YELLOW = "\033[93m"
 RESET = "\033[0m"
 
+# Load the index once (this maps the files into memory)
+protein_searcher = protein_search.ProteinSearcher(INDEX_PATH)
+
 def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str = "", limit = INFTY, do_ranked_search: bool = True) -> list:
     start_time: datetime = datetime.now()
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
@@ -77,7 +80,7 @@ def clean_query(query: str) -> str:
 def boolean_query(query: str, limit: int | None = None):
     """Pass query directly to Rust. Rust handles all parsing and error reporting."""
     query = clean_query(query)
-    return list(protein_search.search(INDEX_PATH, query, limit))
+    return list(protein_searcher.search(query, limit))
 
 
 def rank_query(query: str, limit: int ):
@@ -85,7 +88,7 @@ def rank_query(query: str, limit: int ):
     Evaluate a boolean query and return ranked results.
     """
     query = clean_query(query)
-    return list(protein_search.search_ranked(INDEX_PATH, query, limit))
+    return list(protein_searcher.search_ranked(query, limit))
 
 
 if __name__ == '__main__':
