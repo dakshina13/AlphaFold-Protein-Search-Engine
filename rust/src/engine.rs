@@ -798,23 +798,6 @@ impl WildcardSearcher {
             }).collect::<Result<Vec<_>>>()?
         } else { Vec::new() };
 
-        // Filter optimization
-        if let Some(f) = doc_filter {
-            candidate_docs = Self::intersect(&candidate_docs, f);
-        }
-
-        if candidate_docs.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        // Fast Path: If it's just a simple sequence with no anchors or wildcards, return now.
-        if segments.len() == 1 && !starts_with_anchor && !ends_with_anchor && !trailing_cv && trailing_cg == 0 {
-            if let Some(l) = limit {
-                candidate_docs.truncate(l);
-            }
-            return Ok(candidate_docs);
-        }
-
         let mut results = Vec::new();
         let chunk_size = 1024;
         for chunk_start in (0..bitset.len()).step_by(chunk_size) {
