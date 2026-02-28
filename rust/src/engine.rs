@@ -502,6 +502,28 @@ impl WildcardSearcher {
         res
     }
 
+    fn expand_dots(s: &str) -> Vec<String> {
+        let mut res = vec![String::new()];
+        for c in s.chars() {
+            if c == '.' {
+                let mut next = Vec::with_capacity(res.len() * 20);
+                for r in res {
+                    for &aa in b"ACDEFGHIKLMNPQRSTVWY" {
+                        let mut r2 = r.clone();
+                        r2.push(aa as char);
+                        next.push(r2);
+                    }
+                }
+                res = next;
+            } else {
+                for r in &mut res {
+                    r.push(c);
+                }
+            }
+        }
+        res
+    }
+
     pub fn parse_to_segments(q: &str) -> (Vec<Vec<String>>, Vec<i32>, Vec<bool>, usize, bool) {
         let mut segments = Vec::new();
         let mut min_gaps = Vec::new();
@@ -510,7 +532,6 @@ impl WildcardSearcher {
         let chars: Vec<char> = q.chars().collect();
         while i < chars.len() {
             match chars[i] {
-                '.' => { cg += 1; i += 1; }
                 '*' => { cv = true; i += 1; }
                 '(' => {
                     let (mut choices, mut current_choice, mut depth) = (Vec::new(), String::new(), 1);
@@ -520,34 +541,43 @@ impl WildcardSearcher {
                             '(' => { depth += 1; current_choice.push('('); }
                             ')' => { depth -= 1; if depth > 0 { current_choice.push(')'); } }
                             '|' if depth == 1 => {
-                                choices.push(current_choice.to_ascii_uppercase());
+                                choices.extend(Self::expand_dots(&current_choice.to_ascii_uppercase()));
                                 current_choice = String::new();
                             }
-                            _ => current_choice.push(chars[i].to_ascii_uppercase()),
+                            _ => current_choice.push(chars[i]),
                         }
                         i += 1;
                     }
-                    if !current_choice.is_empty() { choices.push(current_choice.to_ascii_uppercase()); }
+                    if !current_choice.is_empty() { 
+                        choices.extend(Self::expand_dots(&current_choice.to_ascii_uppercase())); 
+                    }
                     if !choices.is_empty() {
-                        segments.push(choices);
-                        min_gaps.push(cg as i32);
-                        is_var_gap.push(cv);
+                        segments.push(choices); min_gaps.push(cg as i32); is_var_gap.push(cv);
                         cg = 0; cv = false;
                     }
                 }
                 _ => {
                     let mut s = String::new();
-                    while i < chars.len() && !".*(".contains(chars[i]) { s.push(chars[i].to_ascii_uppercase()); i += 1; }
+                    while i < chars.len() && !"*(".contains(chars[i]) { s.push(chars[i].to_ascii_uppercase()); i += 1; }
                     if !s.is_empty() {
                         let mut j = 0;
                         while j < s.len() {
-                            let len = (s.len() - j).min(4);
-                            segments.push(vec![s[j..j + len].to_string()]);
-                            min_gaps.push(if j == 0 { cg as i32 } else { 0 });
-                            is_var_gap.push(if j == 0 { cv } else { false });
-                            j += len;
+                            if s.as_bytes()[j] == b'.' { cg += 1; j += 1; continue; }
+                            let (mut take, mut dots) = (0, 0);
+                            for l in 1..=4 {
+                                if j + l > s.len() { break; }
+                                let sub = &s[j..j+l];
+                                if sub.ends_with('.') { continue; }
+                                let d = sub.chars().filter(|&c| c == '.').count();
+                                if d > 1 { break; }
+                                take = l; dots = d;
+                            }
+                            if take > 0 {
+                                segments.push(Self::expand_dots(&s[j..j+take]));
+                                min_gaps.push(cg as i32); is_var_gap.push(cv);
+                                cg = 0; cv = false; j += take;
+                            } else { cg += 1; j += 1; }
                         }
-                        cg = 0; cv = false;
                     }
                 }
             }
@@ -604,14 +634,16 @@ impl WildcardSearcher {
         let is_fast_path = segments.len() == 1 && !trailing_cv && trailing_cg == 0;
 
         if is_fast_path && doc_filter.is_none() {
-            let s = &segments[0][0];
+            let s_len = segments[0][0].len();
             let pos_filter = if starts_with_anchor { Some(min_gaps[0] as u16) } else { None };
-            let postings = match s.len() {
-                1 => self.s1.get_term_postings_slices(s.as_bytes()[0..1].try_into().unwrap(), pos_filter),
-                2 => self.s2.get_term_postings_slices(s.as_bytes()[0..2].try_into().unwrap(), pos_filter),
-                3 => self.s3.get_term_postings_slices(s.as_bytes()[0..3].try_into().unwrap(), pos_filter),
-                _ => self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap(), pos_filter),
-            }?;
+            let postings: Vec<(u16, &[u8])> = segments[0].iter().map(|s| {
+                match s.len() {
+                    1 => self.s1.get_term_postings_slices(s.as_bytes()[0..1].try_into().unwrap(), pos_filter),
+                    2 => self.s2.get_term_postings_slices(s.as_bytes()[0..2].try_into().unwrap(), pos_filter),
+                    3 => self.s3.get_term_postings_slices(s.as_bytes()[0..3].try_into().unwrap(), pos_filter),
+                    _ => self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap(), pos_filter),
+                }
+            }).collect::<Result<Vec<Vec<_>>>>()?.into_iter().flatten().collect();
 
             let m_count = std::sync::atomic::AtomicUsize::new(0);
             let mut results: Vec<u64> = postings.into_par_iter()
@@ -629,7 +661,7 @@ impl WildcardSearcher {
                                 if let Some(ref l_mmap) = self.lengths {
                                     if (last as usize * 2 + 2) <= l_mmap.len() {
                                         let tl = u16::from_le_bytes(l_mmap[(last as usize * 2)..(last as usize * 2 + 2)].try_into().unwrap());
-                                        if tl == p_at_index + s.len() as u16 + trailing_cg as u16 { matched = true; }
+                                        if tl == p_at_index + s_len as u16 + trailing_cg as u16 { matched = true; }
                                     }
                                 }
                             }
@@ -649,74 +681,63 @@ impl WildcardSearcher {
         }
 
         let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(215_000_000);
-        let bitset_atomic: Vec<std::sync::atomic::AtomicU64> = (0..(num_docs + 63) / 64).map(|_| std::sync::atomic::AtomicU64::new(0)).collect();
-        
-        let segment_postings: Vec<Vec<Vec<(u16, &[u8])>>> = segments.iter().enumerate().map(|(i, choices)| {
-            let pos_filter = if i == 0 && starts_with_anchor && !is_var_gap[0] { Some(min_gaps[0] as u16) } else { None };
-            choices.iter().map(|s| match s.len() {
+        let mut bitset: Vec<u64> = if let Some(filter) = doc_filter {
+            let mut b = vec![0u64; (num_docs + 63) / 64];
+            for &id in filter { if (id as usize) < num_docs { b[id as usize / 64] |= 1 << (id % 64); } }
+            b
+        } else { vec![u64::MAX; (num_docs + 63) / 64] };
+
+        let mut segments_info: Vec<_> = segments.iter().enumerate().map(|(i, choices)| {
+            let count: usize = choices.iter().map(|s| match s.len() {
+                1 => self.s1.get_term_count(s.as_bytes()[0..1].try_into().unwrap()),
+                2 => self.s2.get_term_count(s.as_bytes()[0..2].try_into().unwrap()),
+                3 => self.s3.get_term_count(s.as_bytes()[0..3].try_into().unwrap()),
+                _ => self.s4.get_term_count(s.as_bytes()[0..4].try_into().unwrap()),
+            }).sum();
+            (i, count)
+        }).collect();
+        segments_info.sort_by_key(|&(_, c)| c);
+
+        let mut bitset_initialized = doc_filter.is_some();
+        for (seg_idx, count) in segments_info {
+            if !bitset_initialized && count > 10_000_000 && max_m < 1000 { break; }
+            if bitset_initialized && count > 2_000_000 { continue; }
+            
+            let pos_filter = if seg_idx == 0 && starts_with_anchor && !is_var_gap[0] { Some(min_gaps[0] as u16) } else { None };
+            let choices_postings: Vec<Vec<(u16, &[u8])>> = segments[seg_idx].iter().map(|s| match s.len() {
                 1 => self.s1.get_term_postings_slices(s.as_bytes()[0..1].try_into().unwrap(), pos_filter),
                 2 => self.s2.get_term_postings_slices(s.as_bytes()[0..2].try_into().unwrap(), pos_filter),
                 3 => self.s3.get_term_postings_slices(s.as_bytes()[0..3].try_into().unwrap(), pos_filter),
                 _ => self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap(), pos_filter),
-            }).collect::<Result<Vec<_>>>()
-        }).collect::<Result<Vec<_>>>()?;
+            }).collect::<Result<Vec<_>>>()?;
 
-        let mut segment_counts: Vec<usize> = segment_postings.iter().map(|c| c.iter().flatten().map(|(_, s)| s.len()).sum()).collect();
-        let rarest_idx = (0..segment_counts.len()).min_by_key(|&i| segment_counts[i]).unwrap();
-        
-        let all_slices: Vec<&[u8]> = segment_postings[rarest_idx].iter().flatten().map(|(_, s)| *s).collect();
-        all_slices.par_iter().for_each(|slice| {
-            let mut c = Cursor::new(*slice);
-            let mut last = 0u64;
-            while (c.position() as usize) < slice.len() {
-                if let Ok(d) = c.read_u64_varint() {
-                    last += d;
-                    if (last as usize) < num_docs {
-                        bitset_atomic[last as usize / 64].fetch_or(1 << (last % 64), std::sync::atomic::Ordering::Relaxed);
-                    }
-                } else { break; }
-            }
-        });
-        let bitset: Vec<u64> = bitset_atomic.into_iter().map(|a| a.into_inner()).collect();
+            let mut seg_bitset_atomic: Vec<std::sync::atomic::AtomicU64> = (0..(num_docs + 63) / 64).map(|_| std::sync::atomic::AtomicU64::new(0)).collect();
+            let all_slices: Vec<&[u8]> = choices_postings.iter().flatten().map(|(_, s)| *s).collect();
+            all_slices.par_iter().for_each(|slice| {
+                let mut c = Cursor::new(*slice); let mut last = 0u64;
+                while (c.position() as usize) < slice.len() {
+                    if let Ok(d) = c.read_u64_varint() {
+                        last += d; 
+                        if (last as usize) < num_docs {
+                            if !bitset_initialized || (bitset[last as usize / 64] & (1 << (last % 64))) != 0 {
+                                seg_bitset_atomic[last as usize / 64].fetch_or(1 << (last % 64), std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                    } else { break; }
+                }
+            });
+            for (g, s) in bitset.iter_mut().zip(seg_bitset_atomic) { *g = if bitset_initialized { *g & s.into_inner() } else { s.into_inner() }; }
+            bitset_initialized = true;
+        }
+
         let mut min_query_len = 0; for (i, choices) in segments.iter().enumerate() { min_query_len += choices[0].len() as u16 + min_gaps[i] as u16; }
         min_query_len += trailing_cg as u16;
-
-        let mut candidate_docs = Vec::new();
-        if let Some(filter) = doc_filter {
-            for &id in filter {
-                let idx = id as usize;
-                if idx < num_docs && (bitset[idx / 64] & (1 << (idx % 64))) != 0 {
-                    if let Some(ref l_mmap) = self.lengths {
-                        if u16::from_le_bytes(l_mmap[idx*2..idx*2+2].try_into().unwrap()) >= min_query_len { candidate_docs.push(id); }
-                    } else { candidate_docs.push(id); }
-                }
-            }
-        } else {
-            'outer: for (i, &word) in bitset.iter().enumerate() {
-                if word == 0 { continue; }
-                let mut temp = word;
-                while temp != 0 {
-                    let b = temp.trailing_zeros();
-                    let d = i * 64 + b as usize;
-                    if d >= num_docs { break 'outer; }
-                    if let Some(ref l_mmap) = self.lengths {
-                        if u16::from_le_bytes(l_mmap[d*2..d*2+2].try_into().unwrap()) >= min_query_len { candidate_docs.push(d as u64); }
-                    } else { candidate_docs.push(d as u64); }
-                    temp &= temp.wrapping_sub(1);
-                }
-            }
-        }
-        if candidate_docs.is_empty() { return Ok(Vec::new()); }
 
         let mut unique_segments = Vec::new();
         let mut segment_to_unique = Vec::new();
         for s in &segments {
-            if let Some(pos) = unique_segments.iter().position(|u| *u == s) {
-                segment_to_unique.push(pos);
-            } else {
-                segment_to_unique.push(unique_segments.len());
-                unique_segments.push(s);
-            }
+            if let Some(pos) = unique_segments.iter().position(|u| *u == s) { segment_to_unique.push(pos); }
+            else { segment_to_unique.push(unique_segments.len()); unique_segments.push(s); }
         }
 
         let unique_segment_postings: Vec<Vec<Vec<(u16, &[u8])>>> = unique_segments.iter()
@@ -728,21 +749,34 @@ impl WildcardSearcher {
                         pos_filter = Some(min_gaps[0] as u16); break;
                     }
                 }
-                choices.iter().map(|s| {
-                    let term_bytes = s.as_bytes();
-                    match s.len() {
-                        1 => self.s1.get_term_postings_slices(term_bytes[0..1].try_into().unwrap(), pos_filter),
-                        2 => self.s2.get_term_postings_slices(term_bytes[0..2].try_into().unwrap(), pos_filter),
-                        3 => self.s3.get_term_postings_slices(term_bytes[0..3].try_into().unwrap(), pos_filter),
-                        _ => self.s4.get_term_postings_slices(term_bytes[0..4].try_into().unwrap(), pos_filter),
-                    }
+                choices.iter().map(|s| match s.len() {
+                    1 => self.s1.get_term_postings_slices(s.as_bytes()[0..1].try_into().unwrap(), pos_filter),
+                    2 => self.s2.get_term_postings_slices(s.as_bytes()[0..2].try_into().unwrap(), pos_filter),
+                    3 => self.s3.get_term_postings_slices(s.as_bytes()[0..3].try_into().unwrap(), pos_filter),
+                    _ => self.s4.get_term_postings_slices(s.as_bytes()[0..4].try_into().unwrap(), pos_filter),
                 }).collect::<Result<Vec<_>>>()
-            })
-            .collect::<Result<Vec<_>>>()?;
+            }).collect::<Result<Vec<_>>>()?;
 
         let mut results = Vec::new();
-        for chunk in candidate_docs.chunks(100_000) {
-            let chunk_results: Vec<u64> = chunk.par_chunks((chunk.len() + rayon::current_num_threads() - 1) / rayon::current_num_threads())
+        let chunk_size = 1024;
+        for chunk_start in (0..bitset.len()).step_by(chunk_size) {
+            let chunk_end = (chunk_start + chunk_size).min(bitset.len());
+            let mut chunk_candidates = Vec::new();
+            for w_idx in chunk_start..chunk_end {
+                let mut word = bitset[w_idx];
+                while word != 0 {
+                    let b = word.trailing_zeros();
+                    let d = w_idx * 64 + b as usize;
+                    if d >= num_docs { break; }
+                    if let Some(ref l_mmap) = self.lengths {
+                        if u16::from_le_bytes(l_mmap[d*2..d*2+2].try_into().unwrap()) >= min_query_len { chunk_candidates.push(d as u64); }
+                    } else { chunk_candidates.push(d as u64); }
+                    word &= word.wrapping_sub(1);
+                }
+            }
+            if chunk_candidates.is_empty() { continue; }
+
+            let chunk_results: Vec<u64> = chunk_candidates.par_chunks((chunk_candidates.len() + rayon::current_num_threads() - 1) / rayon::current_num_threads())
                 .flat_map(|sub_chunk| {
                     let mut sub_results = Vec::new();
                     let mut unique_cursors: Vec<Vec<PostingCursor>> = unique_segment_postings.iter()
@@ -755,8 +789,7 @@ impl WildcardSearcher {
                             for cursor in &mut unique_cursors[i] { if cursor.advance_to(id) { doc_positions.push(cursor.pos); } }
                             let req = segment_to_unique.iter().filter(|&&idx| idx == i).count();
                             if doc_positions.len() < req { possible = false; break; }
-                            doc_positions.sort_unstable();
-                            unique_pos_lists.push(doc_positions);
+                            doc_positions.sort_unstable(); unique_pos_lists.push(doc_positions);
                         }
                         if !possible { continue; }
                         let pos_lists: Vec<&[u16]> = segment_to_unique.iter().map(|&idx| unique_pos_lists[idx].as_slice()).collect();
@@ -783,7 +816,8 @@ impl WildcardSearcher {
                     }
                     sub_results
                 }).collect();
-            results.extend(chunk_results); if results.len() >= max_m { results.truncate(max_m); break; }
+            results.extend(chunk_results);
+            if results.len() >= max_m { results.truncate(max_m); break; }
         }
         Ok(results)
     }
