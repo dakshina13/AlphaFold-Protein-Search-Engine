@@ -652,7 +652,7 @@ impl WildcardSearcher {
                     let mut c = Cursor::new(slice);
                     let mut last = 0u64;
                     while (c.position() as usize) < slice.len() {
-                        if m_count.load(std::sync::atomic::Ordering::Relaxed) >= max_m && !ends_with_anchor { break; }
+                        if m_count.load(std::sync::atomic::Ordering::Relaxed) >= max_m { break; }
                         if let Ok(d) = c.read_u64_varint() {
                             last += d;
                             let mut matched = true;
