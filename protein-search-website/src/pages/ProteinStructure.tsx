@@ -328,65 +328,6 @@ const ProteinStructure: React.FC = () => {
               <div className="sequence-search-info">
                 <span className="search-info-label">Search query:</span>
                 <code className="search-query-text">{searchQuery}</code>
-                <span className="search-info-matches">
-                  {(() => {
-                    const upperSequence =
-                      metadata.sequence?.toUpperCase() || "";
-                    let totalMatches = 0;
-
-                    // Split query by whitespace to get individual search terms
-                    const searchTerms = searchQuery
-                      .trim()
-                      .split(/\s+/)
-                      .filter((term) => term.length > 0);
-
-                    searchTerms.forEach((term) => {
-                      const startsWithCaret = term.startsWith("^");
-                      const endsWithDollar = term.endsWith("$");
-
-                      // Extract the actual search pattern (remove anchors)
-                      let pattern = term;
-                      if (startsWithCaret) pattern = pattern.substring(1);
-                      if (endsWithDollar) pattern = pattern.slice(0, -1);
-
-                      // Remove non-alphabetic characters from the pattern
-                      pattern = pattern.replace(/[^A-Za-z]/g, "").toUpperCase();
-
-                      if (pattern.length === 0) return;
-
-                      // Handle different anchor combinations
-                      if (startsWithCaret && endsWithDollar) {
-                        // Must match entire sequence
-                        if (upperSequence === pattern) {
-                          totalMatches++;
-                        }
-                      } else if (startsWithCaret) {
-                        // Must match at start
-                        if (upperSequence.startsWith(pattern)) {
-                          totalMatches++;
-                        }
-                      } else if (endsWithDollar) {
-                        // Must match at end
-                        if (upperSequence.endsWith(pattern)) {
-                          totalMatches++;
-                        }
-                      } else {
-                        // Regular search - count all occurrences
-                        let pos = 0;
-                        while (
-                          (pos = upperSequence.indexOf(pattern, pos)) !== -1
-                        ) {
-                          totalMatches++;
-                          pos++;
-                        }
-                      }
-                    });
-
-                    return totalMatches > 0
-                      ? `(${totalMatches} match${totalMatches !== 1 ? "es" : ""} found)`
-                      : "(no matches found)";
-                  })()}
-                </span>
               </div>
             )}
             <div className="sequence-display-main">

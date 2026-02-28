@@ -78,11 +78,8 @@ async def search(
     try:
         service = get_search_service()
         
-        # Parse filters if provided
-        parsed_filters = None
-        
         # Execute search
-        results, total = await service.search(q, limit, offset, min_len, max_len, search_limit, species, do_ranked_search)
+        results, total = await service.search(q, min_len, max_len, search_limit, species, do_ranked_search)
         
         return SearchResponse(
             query=q,  # Return original query to user

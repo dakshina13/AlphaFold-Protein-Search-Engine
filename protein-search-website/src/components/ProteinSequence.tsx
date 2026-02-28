@@ -34,47 +34,94 @@ const ProteinSequence: React.FC<ProteinSequence> = ({
       if (startsWithCaret) pattern = pattern.substring(1);
       if (endsWithDollar) pattern = pattern.slice(0, -1);
 
-      // Remove non-alphabetic characters from the pattern
-      pattern = pattern.replace(/[^A-Za-z]/g, "").toUpperCase();
+      // Split pattern by periods to get segments
+      const segments = pattern
+        .split(".")
+        .filter((segment) => segment.length > 0)
+        .map((segment) => segment.replace(/[^A-Za-z]/g, "").toUpperCase())
+        .filter((segment) => segment.length > 0);
 
-      if (pattern.length === 0) return;
+      if (segments.length === 0) return;
 
       // Handle different anchor combinations
       if (startsWithCaret && endsWithDollar) {
-        // Must match entire sequence
-        if (upperSequence === pattern) {
-          for (let i = 0; i < pattern.length; i++) {
-            matchPositions.add(i);
+        // Must match entire sequence with all segments in order
+        let searchPos = 0;
+        let allMatched = true;
+        const tempPositions: number[] = [];
+
+        for (const segment of segments) {
+          const foundIndex = upperSequence.indexOf(segment, searchPos);
+          if (foundIndex === -1 || (searchPos === 0 && foundIndex !== 0)) {
+            allMatched = false;
+            break;
           }
+          for (let i = 0; i < segment.length; i++) {
+            tempPositions.push(foundIndex + i);
+          }
+          searchPos = foundIndex + segment.length;
+        }
+
+        // Check if we've matched to the end of sequence
+        if (allMatched && searchPos === upperSequence.length) {
+          tempPositions.forEach((pos) => matchPositions.add(pos));
         }
       } else if (startsWithCaret) {
         // Must match at start
-        if (upperSequence.startsWith(pattern)) {
-          for (let i = 0; i < pattern.length; i++) {
-            matchPositions.add(i);
-          }
-        }
-      } else if (endsWithDollar) {
-        // Must match at end
-        if (upperSequence.endsWith(pattern)) {
-          const startPos = upperSequence.length - pattern.length;
-          for (let i = 0; i < pattern.length; i++) {
-            matchPositions.add(startPos + i);
-          }
-        }
-      } else {
-        // Regular search - find all occurrences
-        let startIndex = 0;
-        while (startIndex < upperSequence.length) {
-          const foundIndex = upperSequence.indexOf(pattern, startIndex);
-          if (foundIndex === -1) break;
+        let searchPos = 0;
+        let allMatched = true;
 
-          // Mark all positions in this match
-          for (let i = 0; i < pattern.length; i++) {
+        for (const segment of segments) {
+          const foundIndex = upperSequence.indexOf(segment, searchPos);
+          if (foundIndex === -1 || (searchPos === 0 && foundIndex !== 0)) {
+            allMatched = false;
+            break;
+          }
+          for (let i = 0; i < segment.length; i++) {
             matchPositions.add(foundIndex + i);
           }
+          searchPos = foundIndex + segment.length;
+        }
+      } else if (endsWithDollar) {
+        // Must match at end - work backwards or check ending
+        // For simplicity, search forward and verify it ends at sequence end
+        let searchPos = 0;
+        const tempPositions: number[] = [];
+        let lastEndPos = 0;
 
-          startIndex = foundIndex + 1;
+        for (const segment of segments) {
+          const foundIndex = upperSequence.indexOf(segment, searchPos);
+          if (foundIndex === -1) {
+            tempPositions.length = 0;
+            break;
+          }
+          for (let i = 0; i < segment.length; i++) {
+            tempPositions.push(foundIndex + i);
+          }
+          searchPos = foundIndex + segment.length;
+          lastEndPos = searchPos;
+        }
+
+        // Only add if the last segment ends at sequence end
+        if (tempPositions.length > 0 && lastEndPos === upperSequence.length) {
+          tempPositions.forEach((pos) => matchPositions.add(pos));
+        }
+      } else {
+        // Regular search - find segments in order
+        let searchStartPos = 0;
+
+        for (const segment of segments) {
+          const foundIndex = upperSequence.indexOf(segment, searchStartPos);
+
+          if (foundIndex !== -1) {
+            for (let i = 0; i < segment.length; i++) {
+              matchPositions.add(foundIndex + i);
+            }
+            searchStartPos = foundIndex + segment.length;
+          } else {
+            // If any segment doesn't match, stop searching further segments
+            break;
+          }
         }
       }
     });

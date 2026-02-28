@@ -10,14 +10,17 @@ sudo chmod o+rwx /mnt/ssd2
 
 mkdir -p /mnt/ssd1/index_450
 cd /mnt/ssd1/index_450
+gcloud storage cp gs://tpadf_metadata_1/index_450/trigram.data .
 gcloud storage cp gs://tpadf_metadata_1/index_450/fourgram.data .
 
 mkdir -p /mnt/ssd2/index_450
 cd /mnt/ssd2/index_450
-gcloud storage cp gs://tpadf_metadata_1/index_450/lengths.bin .
+gcloud storage cp gs://tpadf_metadata_1/index_450/*.bin .
 gcloud storage cp gs://tpadf_metadata_1/index_450/*.starts .
 gcloud storage cp gs://tpadf_metadata_1/index_450/*.offsets .
-gcloud storage cp gs://tpadf_metadata_1/index_450/*igram.data .
+gcloud storage cp gs://tpadf_metadata_1/index_450/unigram.data .
+gcloud storage cp gs://tpadf_metadata_1/index_450/bigram.data .
+ln -s /mnt/ssd1/index_450/trigram.data .
 ln -s /mnt/ssd1/index_450/fourgram.data .
 
 mkdir -p /mnt/ssd1/maps_450
