@@ -74,6 +74,16 @@
   line-height: 1.4;
 }
 
+.sequence-textarea {
+  font-family: 'Courier New', Courier, monospace;
+  line-height: 1.5;
+  transition: height 0.2s ease;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+  overflow: hidden !important;
+  resize: none !important;
+}
+
 .search-input {
   width: 100%;
   padding: 1rem;

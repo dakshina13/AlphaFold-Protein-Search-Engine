@@ -21,10 +21,27 @@ const Home: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const handleRankedSearch = async () => {
+    if (!sequenceQuery.trim()) {
+      setError("Please enter a sequence to search");
+      return;
+    }
+
+    // Count only alphabetic characters
+    const alphabeticCount = sequenceQuery.replace(/[^a-zA-Z]/g, "").length;
+    if (alphabeticCount < 10) {
+      setError(
+        "Ranked search requires at least 10 alphabetic characters in the sequence",
+      );
+      return;
+    }
     setIsRankedSearch(true);
     handleSearch();
   };
   const handleNormalSearch = async () => {
+    if (!sequenceQuery.trim()) {
+      setError("Please enter a sequence to search");
+      return;
+    }
     setIsRankedSearch(false);
     handleSearch();
   };
@@ -104,19 +121,38 @@ const Home: React.FC = () => {
 
             <div className="input-group">
               <label htmlFor="sequence-search" className="input-label">
-                Sequence Search
+                Sequence Search *
               </label>
               <p className="input-description">
                 Enter amino acid sequence or pattern to search within protein
-                sequences
+                sequences (Mandatory Field)
               </p>
-              <input
+              <textarea
                 id="sequence-search"
-                type="text"
-                className="search-input"
+                className="search-input sequence-textarea"
                 placeholder="e.g., MKFLKFSLLTAVLLSVVFAFSSCGDDDD"
                 value={sequenceQuery}
                 onChange={(e) => setSequenceQuery(e.target.value)}
+                rows={1}
+                style={{
+                  minHeight: "42px",
+                  maxHeight: "300px",
+                  overflow: "hidden",
+                  resize: "none",
+                }}
+                onInput={(e) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  target.style.height = "auto";
+                  const newHeight = Math.min(target.scrollHeight, 300);
+                  target.style.height = `${newHeight}px`;
+
+                  // Show scrollbar only when content exceeds max height
+                  if (target.scrollHeight > 300) {
+                    target.style.overflow = "auto";
+                  } else {
+                    target.style.overflow = "hidden";
+                  }
+                }}
               />
             </div>
 
