@@ -192,7 +192,6 @@ pub struct WildcardSearcher {
     pub s2: NgramSearcher<2>,
     pub s3: NgramSearcher<3>,
     pub s4: NgramSearcher<4>,
-    pub lengths: Option<Mmap>,
     pub seq_data: Option<Mmap>,
     pub seq_offsets: Option<Mmap>,
 }
@@ -207,9 +206,7 @@ pub enum BooleanExpr {
 
 impl WildcardSearcher {
     pub fn new(root: &str) -> Result<Self> {
-        let lp = Path::new(root).join("lengths.bin");
-        let lengths = if lp.exists() { Some(unsafe { Mmap::map(&StdFile::open(lp)?)? }) } else { None };
-        let dp = Path::new(root).join("sequences.bin");
+        let dp = Path::new(root).join("sequences.txt");
         let seq_data = if dp.exists() { Some(unsafe { Mmap::map(&StdFile::open(dp)?)? }) } else { None };
         let op = Path::new(root).join("seq_offsets.bin");
         let seq_offsets = if op.exists() { Some(unsafe { Mmap::map(&StdFile::open(op)?)? }) } else { None };
@@ -218,7 +215,6 @@ impl WildcardSearcher {
             s2: NgramSearcher::new("bigram", root)?,
             s3: NgramSearcher::new("trigram", root)?,
             s4: NgramSearcher::new("fourgram", root)?,
-            lengths,
             seq_data,
             seq_offsets,
         })
@@ -552,7 +548,7 @@ impl WildcardSearcher {
         if !starts_with_anchor { is_var_gap[0] = true; }
         
         let max_m = limit.unwrap_or(usize::MAX);
-        let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(215_000_000);
+        let num_docs = self.seq_offsets.as_ref().map(|m| m.len() / 8 - 1).unwrap_or(215_000_000);
         let is_fast_path = segments.len() == 1 && !trailing_cv && trailing_cg == 0;
 
         if is_fast_path && doc_filter.is_none() && self.seq_data.is_some() {
@@ -688,8 +684,10 @@ impl WildcardSearcher {
                     let b = word.trailing_zeros();
                     let d = w_idx * 64 + b as usize;
                     if d >= num_docs { break; }
-                    if let Some(ref l_mmap) = self.lengths {
-                        if u16::from_le_bytes(l_mmap[d*2..d*2+2].try_into().unwrap()) >= min_query_len { chunk_candidates.push(d as u64); }
+                    if let Some(ref s_off) = self.seq_offsets {
+                        let start = u64::from_le_bytes(s_off[d * 8..d * 8 + 8].try_into().unwrap());
+                        let end = u64::from_le_bytes(s_off[(d + 1) * 8..(d + 1) * 8 + 8].try_into().unwrap());
+                        if (end - start) as u16 >= min_query_len { chunk_candidates.push(d as u64); }
                     } else { chunk_candidates.push(d as u64); }
                     word &= word.wrapping_sub(1);
                 }
@@ -774,7 +772,7 @@ impl WildcardSearcher {
             for choices in s { flattened.extend(choices); }
         }
         if flattened.is_empty() { return Ok(matches.into_iter().map(|id| (id, 1.0)).collect()); }
-        let num_docs = self.lengths.as_ref().map(|m| m.len() / 2).unwrap_or(215_000_000);
+        let num_docs = self.seq_offsets.as_ref().map(|m| m.len() / 8 - 1).unwrap_or(215_000_000);
         let mut idfs = Vec::with_capacity(flattened.len());
         for s in &flattened {
             let c = match s.len() {
@@ -806,8 +804,10 @@ impl WildcardSearcher {
             } else {
                 score = 1.0;
             }
-            if let Some(ref l_mmap) = self.lengths {
-                let tl = u16::from_le_bytes(l_mmap[(id as usize * 2)..(id as usize * 2 + 2)].try_into().unwrap()) as f32;
+            if let Some(ref s_off) = self.seq_offsets {
+                let start = u64::from_le_bytes(s_off[id as usize * 8..id as usize * 8 + 8].try_into().unwrap());
+                let end = u64::from_le_bytes(s_off[(id as usize + 1) * 8..(id as usize + 1) * 8 + 8].try_into().unwrap());
+                let tl = (end - start) as f32;
                 score /= (tl + 1.0).ln();
             }
             (id, score)
@@ -869,26 +869,6 @@ pub fn check_index_integrity(root: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn save_lengths(files: &[String], root: &str) -> Result<()> {
-    let path = Path::new(root).join("lengths.bin");
-    if path.exists() { return Ok(()); }
-    log_info!("Indexing lengths...");
-    let mut file = OpenOptions::new().write(true).create(true).truncate(true).open(path).await?;
-    let mut buffer = Vec::with_capacity(10 * 1024 * 1024);
-    for f in files {
-        let mut rdr = CsvReader::from_reader(GzDecoder::new(get_reader(f)?));
-        for result in rdr.records() {
-            let record = result?;
-            let text = record.get(record.len() - 1).unwrap();
-            buffer.extend_from_slice(&(text.len() as u16).to_le_bytes());
-            if buffer.len() > 8 * 1024 * 1024 {
-                file.write_all(&buffer).await?; buffer.clear();
-            }
-        }
-    }
-    file.write_all(&buffer).await?; Ok(())
-}
-
 pub async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: &[String], root: &str) -> Result<()> {
     log_info!("Processing {} level...", ngram_name);
     if Path::new(root).join(format!("{}.data", ngram_name)).exists() { return Ok(()); }
@@ -920,15 +900,14 @@ pub async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: 
 }
 
 pub async fn create_index_part1(files: &[String], root: &str) -> Result<()> {
-    save_lengths(files, root).await?;
     create_sequence_cache(files, root).await?;
     process_ngram_level_multi::<1>("unigram", files, root).await?;
     process_ngram_level_multi::<2>("bigram", files, root).await?;
-    process_ngram_level_multi::<3>("trigram", files, root).await?;
     Ok(())
 }
 
 pub async fn create_index_part2(files: &[String], root: &str) -> Result<()> {
+    process_ngram_level_multi::<3>("trigram", files, root).await?;
     process_ngram_level_multi::<4>("fourgram", files, root).await?;
     Ok(())
 }
@@ -1128,31 +1107,43 @@ pub async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, 
 }
 
 pub async fn create_sequence_cache(files: &[String], root: &str) -> Result<()> {
-    let data_path = Path::new(root).join("sequences.bin");
+    let data_path = Path::new(root).join("sequences.txt");
     let offset_path = Path::new(root).join("seq_offsets.bin");
-    if data_path.exists() && offset_path.exists() { return Ok(()); }
-    log_info!("Creating sequence cache...");
+    let prot_path = Path::new(root).join("proteins.tsv");
+    if data_path.exists() && offset_path.exists() && prot_path.exists() { return Ok(()); }
+    log_info!("Creating sequence cache and proteins.tsv...");
     let mut data_file = OpenOptions::new().write(true).create(true).truncate(true).open(data_path).await?;
     let mut offset_file = OpenOptions::new().write(true).create(true).truncate(true).open(offset_path).await?;
+    let mut prot_file = OpenOptions::new().write(true).create(true).truncate(true).open(prot_path).await?;
     let mut data_buf = Vec::with_capacity(32 * 1024 * 1024);
     let mut offset_buf = Vec::with_capacity(32 * 1024 * 1024);
+    let mut prot_buf = String::with_capacity(32 * 1024 * 1024);
     let mut current_offset = 0u64;
     offset_buf.extend_from_slice(&current_offset.to_le_bytes());
     for f in files {
         let mut rdr = CsvReader::from_reader(GzDecoder::new(get_reader(f)?));
         for result in rdr.records() {
             let record = result?;
+            let entry_id = record.get(2).unwrap_or("");
+            let description = record.get(3).unwrap_or("");
+            prot_buf.push_str(&format!("{}\t{}\n", entry_id, description));
+            
             let text = record.get(record.len() - 1).unwrap().as_bytes();
             data_buf.extend_from_slice(text);
             current_offset += text.len() as u64;
             offset_buf.extend_from_slice(&current_offset.to_le_bytes());
+            
             if data_buf.len() > 16 * 1024 * 1024 {
                 data_file.write_all(&data_buf).await?; data_buf.clear();
             }
             if offset_buf.len() > 16 * 1024 * 1024 {
                 offset_file.write_all(&offset_buf).await?; offset_buf.clear();
             }
+            if prot_buf.len() > 16 * 1024 * 1024 {
+                prot_file.write_all(prot_buf.as_bytes()).await?; prot_buf.clear();
+            }
         }
     }
-    data_file.write_all(&data_buf).await?; offset_file.write_all(&offset_buf).await?; Ok(())
+    data_file.write_all(&data_buf).await?; offset_file.write_all(&offset_buf).await?; 
+    prot_file.write_all(prot_buf.as_bytes()).await?; Ok(())
 }

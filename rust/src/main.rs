@@ -75,7 +75,7 @@ async fn main() -> Result<()> {
                             if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
                                 files.truncate(l);
                             }
-                            println!("Running index_gcs_1 (part 1: unigram, bigram, trigram)...");
+                            println!("Running index_gcs_1 (part 1: unigram, bigram)...");
                             create_index_part1(&files, &root).await?;
                         }
                         Err(e) => println!("Error listing GCS objects from {}: {}", gcs_bucket, e),
@@ -88,7 +88,7 @@ async fn main() -> Result<()> {
                             if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
                                 files.truncate(l);
                             }
-                            println!("Running index_gcs_2 (part 2: fourgram)...");
+                            println!("Running index_gcs_2 (part 2: trigram, fourgram)...");
                             create_index_part2(&files, &root).await?;
                         }
                         Err(e) => println!("Error listing GCS objects from {}: {}", gcs_bucket, e),
