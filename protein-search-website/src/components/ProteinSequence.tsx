@@ -69,12 +69,10 @@ const ProteinSequence: React.FC<ProteinSequence> = ({
       } else if (startsWithCaret) {
         // Must match at start
         let searchPos = 0;
-        let allMatched = true;
 
         for (const segment of segments) {
           const foundIndex = upperSequence.indexOf(segment, searchPos);
           if (foundIndex === -1 || (searchPos === 0 && foundIndex !== 0)) {
-            allMatched = false;
             break;
           }
           for (let i = 0; i < segment.length; i++) {
