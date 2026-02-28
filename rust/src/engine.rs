@@ -874,16 +874,17 @@ pub async fn process_ngram_level_multi<const N: usize>(ngram_name: &str, files: 
     if Path::new(root).join(format!("{}.data", ngram_name)).exists() { return Ok(()); }
     let chunk_dir = Path::new(root).join("chunks");
     let mut chunk_idx = 0; let mut global_doc_id = 0;
-    for file_chunk in files.chunks(23) {
+    for file_chunk in files.chunks(10) {
         if chunk_dir.join(format!("{}_{}.data", ngram_name, chunk_idx)).exists() {
             for f in file_chunk { global_doc_id += CsvReader::from_reader(GzDecoder::new(get_reader(f)?)).records().count() as u64; }
             chunk_idx += 1; continue;
         }
         let mut map: HashMap<[u8; N], Vec<(u64, u16)>> = HashMap::new();
         for f in file_chunk {
+            log_info!("  - Parsing metadata file: {}", f);
             let mut rdr = CsvReader::from_reader(GzDecoder::new(get_reader(f)?));
-            for result in rdr.records() {
-                let record = result?;
+            let mut record = csv::StringRecord::new();
+            while rdr.read_record(&mut record)? {
                 let text = record.get(record.len() - 1).unwrap().as_bytes();
                 for pos in 0..text.len() {
                     if pos + N <= text.len() {
