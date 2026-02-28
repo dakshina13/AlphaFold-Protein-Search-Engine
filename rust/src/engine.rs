@@ -1103,7 +1103,22 @@ pub async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, 
         if entry_count % 10000 == 0 { log_info!("Merged {} terms...", entry_count); }
     }
     final_data_file.write_all(&data_buffer).await?; final_offset_file.write_all(&offset_buffer).await?; final_starts_file.write_all(&starts_buffer).await?; final_skips_file.write_all(&skips_buffer).await?;
-    log_info!("Merged {} final index.", ngram_name); Ok(())
+    
+    // Explicitly drop mmaps before deletion
+    drop(data_mmaps);
+    drop(offset_mmaps);
+    drop(skips_mmaps);
+    
+    // Eagerly delete temporary chunk files
+    for i in 0..num_chunks {
+        let exts = ["data", "offsets", "starts", "skips"];
+        for ext in exts {
+            let path = chunk_dir.join(format!("{}_{}.{}", ngram_name, i, ext));
+            if path.exists() { let _ = fs::remove_file(path).await; }
+        }
+    }
+
+    log_info!("Merged {} final index and cleaned up chunks.", ngram_name); Ok(())
 }
 
 pub async fn create_sequence_cache(files: &[String], root: &str) -> Result<()> {
