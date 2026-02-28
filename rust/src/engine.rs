@@ -1003,11 +1003,13 @@ pub async fn merge_chunks(ngram_name: &str, num_chunks: usize, root_path: &str, 
     let chunk_dir = root.join("chunks");
     let mut data_mmaps = Vec::new();
     let mut offset_mmaps = Vec::new();
+    let mut skips_mmaps = Vec::new();
     let mut chunk_starts_data = Vec::new();
 
     for i in 0..num_chunks {
         data_mmaps.push(unsafe { Mmap::map(&StdFile::open(chunk_dir.join(format!("{}_{}.data", ngram_name, i)))?)? });
         offset_mmaps.push(unsafe { Mmap::map(&StdFile::open(chunk_dir.join(format!("{}_{}.offsets", ngram_name, i)))?)? });
+        skips_mmaps.push(unsafe { Mmap::map(&StdFile::open(chunk_dir.join(format!("{}_{}.skips", ngram_name, i)))?)? });
         let s_mmap = unsafe { Mmap::map(&StdFile::open(chunk_dir.join(format!("{}_{}.starts", ngram_name, i)))?)? };
         let mut starts = Vec::new();
         let mut cursor = Cursor::new(&s_mmap);
