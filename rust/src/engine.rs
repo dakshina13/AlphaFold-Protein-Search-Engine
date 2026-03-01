@@ -5,7 +5,7 @@ use flate2::read::GzDecoder;
 use memmap2::Mmap;
 use rayon::prelude::*;
 use serde::Deserialize;
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashMap};
 use std::fs::File as StdFile;
 use std::io::{Cursor, Read};
@@ -36,8 +36,6 @@ pub struct GcsItem {
 pub struct PositionalCursor<'a> {
     pub data: &'a [u8],
     pub skips: &'a [u8],
-    pub data_start: usize,
-    pub skip_start: usize,
     pub num_docs: u32,
     pub cursor: Cursor<&'a [u8]>,
     pub current_doc: u64,
@@ -46,20 +44,35 @@ pub struct PositionalCursor<'a> {
 }
 
 impl<'a> PositionalCursor<'a> {
-    pub fn new(data: &'a [u8], skips: &'a [u8], data_off: u64, skip_off: u64, num_docs: u32) -> Self {
+    pub fn new(data: &'a [u8], skips: &'a [u8], data_off: u64, _skip_off: u64, num_docs: u32) -> Self {
         let mut cursor = Cursor::new(data);
         cursor.set_position(data_off);
         Self {
             data,
             skips,
-            data_start: data_off as usize,
-            skip_start: skip_off as usize,
             num_docs,
             cursor,
             current_doc: 0,
             current_positions: Vec::new(),
             docs_read: 0,
         }
+    }
+
+    pub fn next(&mut self) -> bool {
+        if self.docs_read >= self.num_docs { return false; }
+        if let Ok(delta) = self.cursor.read_u64_varint() {
+            self.current_doc += delta;
+            let num_pos = self.cursor.read_u64_varint().unwrap();
+            self.current_positions.clear();
+            let mut last_p = 0u16;
+            for _ in 0..num_pos {
+                let p_delta = self.cursor.read_u64_varint().unwrap() as u16;
+                last_p += p_delta;
+                self.current_positions.push(last_p);
+            }
+            self.docs_read += 1;
+            true
+        } else { false }
     }
 
     pub fn advance_to(&mut self, target_doc: u64) -> bool {
@@ -74,41 +87,23 @@ impl<'a> PositionalCursor<'a> {
             if next_skip_doc <= target_doc {
                 let next_skip_off = u64::from_le_bytes(self.skips[(skip_idx + 1) * skip_block_size + 8..(skip_idx + 1) * skip_block_size + 16].try_into().unwrap());
                 self.current_doc = next_skip_doc;
-                self.cursor.set_position(next_skip_off - self.data_start as u64);
-                self.docs_read = (skip_idx + 1) as u32 * 128;
+                self.cursor.set_position(next_skip_off);
+                let _ = self.cursor.read_u64_varint(); 
+                let num_pos = self.cursor.read_u64_varint().unwrap();
+                self.current_positions.clear();
+                let mut last_p = 0u16;
+                for _ in 0..num_pos {
+                    let p_delta = self.cursor.read_u64_varint().unwrap() as u16;
+                    last_p += p_delta;
+                    self.current_positions.push(last_p);
+                }
+                self.docs_read = (skip_idx + 1) as u32 * 128 + 1;
                 skip_idx += 1;
             } else { break; }
         }
 
-        while self.docs_read < self.num_docs {
-            let pos_before = self.cursor.position();
-            if let Ok(delta) = self.cursor.read_u64_varint() {
-                self.current_doc += delta;
-                
-                let num_pos = self.cursor.read_u64_varint().unwrap();
-                if self.current_doc >= target_doc {
-                    if self.current_doc == target_doc {
-                        self.current_positions.clear();
-                        let mut last_p = 0u16;
-                        for _ in 0..num_pos {
-                            let p_delta = self.cursor.read_u64_varint().unwrap() as u16;
-                            last_p += p_delta;
-                            self.current_positions.push(last_p);
-                        }
-                        self.docs_read += 1;
-                        return true;
-                    } else {
-                        // We passed it, need to stay here for next advance_to? 
-                        // Let's reset cursor position so we can read this doc again if needed
-                        self.cursor.set_position(pos_before);
-                        self.current_doc -= delta;
-                        return false;
-                    }
-                } else {
-                    for _ in 0..num_pos { let _ = self.cursor.read_u64_varint(); }
-                    self.docs_read += 1;
-                }
-            } else { break; }
+        while self.current_doc < target_doc {
+            if !self.next() { break; }
         }
         self.current_doc == target_doc
     }
@@ -318,26 +313,29 @@ impl WildcardSearcher {
         }
     }
 
-    pub fn evaluate(&self, expr: &BooleanExpr, filter: Option<&[u64]>) -> Result<Vec<u64>> {
+    pub fn evaluate(&self, expr: &BooleanExpr, filter: Option<&[u64]>, limit: Option<usize>) -> Result<Vec<u64>> {
         match expr {
-            BooleanExpr::Pattern(p) => self.search_internal(p, None, filter),
+            BooleanExpr::Pattern(p) => self.search_internal(p, limit, filter),
             BooleanExpr::And(l, r) => {
                 let (rare, other) = if self.estimate_count(l) <= self.estimate_count(r) { (l, r) } else { (r, l) };
-                let left = self.evaluate(rare, filter)?;
+                let left = self.evaluate(rare, filter, None)?;
                 if left.is_empty() { return Ok(Vec::new()); }
-                self.evaluate(other, Some(&left))
+                self.evaluate(other, Some(&left), limit)
             }
             BooleanExpr::Or(l, r) => {
-                // OR can also use the filter, but it must be passed to both sides
-                let left = self.evaluate(l, filter)?;
-                let right = self.evaluate(r, filter)?;
-                Ok(Self::union(&left, &right))
+                let left = self.evaluate(l, filter, None)?;
+                let right = self.evaluate(r, filter, None)?;
+                let mut res = Self::union(&left, &right);
+                if let Some(l) = limit { res.truncate(l); }
+                Ok(res)
             }
             BooleanExpr::AndNot(l, r) => {
-                let left = self.evaluate(l, filter)?;
+                let left = self.evaluate(l, filter, None)?;
                 if left.is_empty() { return Ok(Vec::new()); }
-                let right = self.evaluate(r, Some(&left))?;
-                Ok(Self::difference(&left, &right))
+                let right = self.evaluate(r, Some(&left), None)?;
+                let mut res = Self::difference(&left, &right);
+                if let Some(l) = limit { res.truncate(l); }
+                Ok(res)
             }
         }
     }
@@ -441,7 +439,7 @@ impl WildcardSearcher {
                 }
                 _ => {
                     let mut s = Vec::new();
-                    while i < chars.len() && !".*(".contains(chars[i]) { s.push(chars[i].to_ascii_uppercase()); i += 1; }
+                    while i < chars.len() && !"*(".contains(chars[i]) { s.push(chars[i].to_ascii_uppercase()); i += 1; }
                     if !s.is_empty() {
                         let mut j = 0;
                         while j < s.len() {
@@ -449,8 +447,10 @@ impl WildcardSearcher {
                             for l in 1..=4 {
                                 if j + l > s.len() { break; }
                                 let sub = &s[j..j+l];
-                                let d = sub.iter().filter(|&&c| c == '.').count();
-                                if d > 1 { break; }
+                                let dot_count = sub.iter().filter(|&&c| c == '.').count();
+                                if dot_count > 1 { break; }
+                                if dot_count == sub.len() { continue; } // All dots, handle as gap
+                                if sub[sub.len() - 1] == '.' { continue; } // Don't end n-gram with dot
                                 take = l;
                             }
                             if take > 0 {
@@ -458,7 +458,10 @@ impl WildcardSearcher {
                                 segments.push(Self::expand_dots(&sub_str));
                                 min_gaps.push(cg as i32); is_var_gap.push(cv);
                                 cg = 0; cv = false; j += take;
-                            } else { cg += 1; j += 1; }
+                            } else {
+                                if s[j] == '.' { cg += 1; }
+                                j += 1;
+                            }
                         }
                     }
                 }
@@ -531,9 +534,7 @@ impl WildcardSearcher {
             let tokens = Self::tokenize(q); let mut pos = 0;
             let expr = Self::parse_expr(&tokens, &mut pos)?;
             if pos < tokens.len() { return Err(anyhow::anyhow!("Unexpected token at position {}: {}", pos, tokens[pos])); }
-            let mut res = self.evaluate(&expr, None)?;
-            if let Some(l) = limit { res.truncate(l); }
-            Ok(res)
+            self.evaluate(&expr, None, limit)
         } else {
             self.search_internal(q, limit, None)
         }
@@ -552,52 +553,57 @@ impl WildcardSearcher {
         let num_docs = self.seq_offsets.as_ref().map(|m| m.len() / 8 - 1).unwrap_or(215_000_000);
         let is_fast_path = segments.len() == 1 && !trailing_cv && trailing_cg == 0;
 
-        if is_fast_path && doc_filter.is_none() && self.seq_data.is_some() {
-            let bitset: Vec<u64> = vec![0u64; (num_docs + 63) / 64];
-            segments[0].par_iter().for_each(|s| {
+        if is_fast_path && doc_filter.is_none() {
+            let mut results = Vec::new();
+            let mut heap = BinaryHeap::new();
+            let mut cursors: Vec<PositionalCursor> = segments[0].iter().filter_map(|s| {
                 let info = match s.len() {
                     1 => self.s1.get_term_info(s.as_bytes()[0..1].try_into().unwrap()),
                     2 => self.s2.get_term_info(s.as_bytes()[0..2].try_into().unwrap()),
                     3 => self.s3.get_term_info(s.as_bytes()[0..3].try_into().unwrap()),
                     _ => self.s4.get_term_info(s.as_bytes()[0..4].try_into().unwrap()),
                 };
-                if let Some((d_off, _, docs, _)) = info {
+                info.map(|(d_off, s_off, docs, _)| {
                     let data = match s.len() { 1 => &self.s1.data_mmap, 2 => &self.s2.data_mmap, 3 => &self.s3.data_mmap, _ => &self.s4.data_mmap };
-                    let mut c = Cursor::new(&data[d_off as usize..]);
-                    let mut last = 0u64;
-                    for _ in 0..docs {
-                        if let Ok(d) = c.read_u64_varint() {
-                            last += d;
-                            if (last as usize) < num_docs {
-                                unsafe {
-                                    let ptr = bitset.as_ptr() as *mut std::sync::atomic::AtomicU64;
-                                    (*ptr.add(last as usize / 64)).fetch_or(1 << (last % 64), std::sync::atomic::Ordering::Relaxed);
-                                }
-                            }
-                            let num_pos = c.read_u64_varint().unwrap();
-                            for _ in 0..num_pos { let _ = c.read_u64_varint(); }
-                        } else { break; }
-                    }
-                }
-            });
+                    let skips = match s.len() { 1 => &self.s1.skips_mmap, 2 => &self.s2.skips_mmap, 3 => &self.s3.skips_mmap, _ => &self.s4.skips_mmap };
+                    let skip_slice = &skips[s_off as usize..s_off as usize + ((docs as usize + 127) / 128) * 16];
+                    PositionalCursor::new(data, skip_slice, d_off, s_off, docs)
+                })
+            }).collect();
 
-            let mut results = Vec::new();
-            for w_idx in 0..bitset.len() {
-                let mut word = bitset[w_idx];
-                while word != 0 {
-                    let b = word.trailing_zeros();
-                    let id = w_idx as u64 * 64 + b as u64;
-                    if id >= num_docs as u64 { break; }
-                    let start = u64::from_le_bytes(self.seq_offsets.as_ref().unwrap()[id as usize * 8..id as usize * 8 + 8].try_into().unwrap()) as usize;
-                    let end = u64::from_le_bytes(self.seq_offsets.as_ref().unwrap()[(id as usize + 1) * 8..(id as usize + 1) * 8 + 8].try_into().unwrap()) as usize;
-                    let seq = &self.seq_data.as_ref().unwrap()[start..end];
-                    if Self::check_match_on_seq(0, 0, &segments, seq, &min_gaps, &is_var_gap, trailing_cg, trailing_cv, ends_with_anchor) {
-                        results.push(id);
-                        if results.len() >= max_m { return Ok(results); }
-                    }
-                    word &= word.wrapping_sub(1);
-                }
+            for i in 0..cursors.len() {
+                if cursors[i].next() { heap.push(Reverse((cursors[i].current_doc, i))); }
             }
+
+            let s_len = segments[0][0].len() as u16;
+            while let Some(Reverse((doc_id, idx))) = heap.pop() {
+                let mut doc_matched = true;
+                if starts_with_anchor || ends_with_anchor {
+                    doc_matched = false;
+                    for &p in &cursors[idx].current_positions {
+                        if starts_with_anchor && p != min_gaps[0] as u16 { continue; }
+                        if ends_with_anchor {
+                            if let (Some(ref _s_data), Some(ref s_off)) = (self.seq_data.as_ref(), self.seq_offsets.as_ref()) {
+                                let start = u64::from_le_bytes(s_off[doc_id as usize * 8..doc_id as usize * 8 + 8].try_into().unwrap());
+                                let end = u64::from_le_bytes(s_off[(doc_id as usize + 1) * 8..(doc_id as usize + 1) * 8 + 8].try_into().unwrap());
+                                let tl = (end - start) as u16;
+                                if tl == p + s_len + trailing_cg as u16 { doc_matched = true; break; }
+                            }
+                        } else { doc_matched = true; break; }
+                    }
+                }
+                
+                if doc_matched {
+                    results.push(doc_id);
+                    if results.len() >= max_m { 
+                        results.sort_unstable(); results.dedup();
+                        return Ok(results); 
+                    }
+                }
+
+                if cursors[idx].next() { heap.push(Reverse((cursors[idx].current_doc, idx))); }
+            }
+            results.sort_unstable(); results.dedup();
             return Ok(results);
         }
 
