@@ -33,7 +33,7 @@ async fn main() -> Result<()> {
     println!("Protein Sequence CLI");
     println!("Current Index Root: {}", root);
     println!("Current Metadata Dir: {}", metadata_dir);
-    println!("Commands: set_index_root <path>, set_metadata_dir <path>, index_local, build_cache [limit], index_gcs [limit], index_gcs_1 [limit], index_gcs_2 [limit], search <query> [limit], rank <query> [limit], check_index [root], exit");
+    println!("Commands: set_index_root <path>, set_metadata_dir <path>, index_local, index_gcs [limit], index_gcs_1 [limit], index_gcs_2 [limit], search <query> [limit], rank <query> [limit], check_index [root], exit");
 
     loop {
         let readline = rl.readline(">> ");
@@ -67,19 +67,6 @@ async fn main() -> Result<()> {
                         continue;
                     }
                     create_index_multi(&files, &root).await?;
-                } else if input.starts_with("build_cache") {
-                    let parts: Vec<&str> = input.split_whitespace().collect();
-                    match list_gcs_objects(gcs_bucket) {
-                        Ok(files) => {
-                            let mut files = files;
-                            if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
-                                files.truncate(l);
-                            }
-                            println!("Running build_cache for {} files from GCS...", files.len());
-                            create_sequence_cache(&files, &root).await?;
-                        }
-                        Err(e) => println!("Error listing GCS objects from {}: {}", gcs_bucket, e),
-                    }
                 } else if input.starts_with("index_gcs_1") {
                     let parts: Vec<&str> = input.split_whitespace().collect();
                     match list_gcs_objects(gcs_bucket) {
@@ -88,7 +75,7 @@ async fn main() -> Result<()> {
                             if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
                                 files.truncate(l);
                             }
-                            println!("Running index_gcs_1 (part 1: unigram, bigram, trigram)...");
+                            println!("Running index_gcs_1 (part 1: unigram, bigram)...");
                             create_index_part1(&files, &root).await?;
                         }
                         Err(e) => println!("Error listing GCS objects from {}: {}", gcs_bucket, e),
@@ -101,7 +88,7 @@ async fn main() -> Result<()> {
                             if let Some(l) = parts.get(1).and_then(|s| s.parse::<usize>().ok()) {
                                 files.truncate(l);
                             }
-                            println!("Running index_gcs_2 (part 2: fourgram)...");
+                            println!("Running index_gcs_2 (part 2: trigram, fourgram)...");
                             create_index_part2(&files, &root).await?;
                         }
                         Err(e) => println!("Error listing GCS objects from {}: {}", gcs_bucket, e),
