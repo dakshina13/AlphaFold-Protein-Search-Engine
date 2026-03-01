@@ -17,6 +17,7 @@ protein_searcher = protein_search.ProteinSearcher(INDEX_PATH)
 
 def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str = "", limit = INFTY, do_ranked_search: bool = True) -> list:
     start_time: datetime = datetime.now()
+    limit *= 1.15 + 10
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
     if do_ranked_search:
         temp = rank_query(query, limit)
@@ -67,8 +68,9 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
         result, ranks = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE, ranks)
         print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} results in {YELLOW}{datetime.now()-now}{RESET}.")
     
-    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{datetime.now() - start_time}{RESET} and yielded {len(result)} results.")
-    return result
+    total_time = datetime.now() - start_time
+    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{total_time}{RESET} and yielded {len(result)} results.")
+    return result, total_time
 
 
 def clean_query(query: str) -> str:
