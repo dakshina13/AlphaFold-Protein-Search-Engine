@@ -3,8 +3,13 @@
 ```
 c4a-highmem-8-lssd
 ```
+## Create filesystem
+```bash
+bash large-server-start.sh
+```
 ## Git
 ```bash
+sudo apt-get update 
 sudo apt install git-all
 ```
 ## Export SSH keys
@@ -51,6 +56,7 @@ ssh -T git@github.com
 ### Install cloudflare
 ```bash
 curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o cloudflared.deb
+curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64.deb -o cloudflared.deb
 sudo dpkg -i cloudflared.deb
 ```
 ### Create tunnel
@@ -71,10 +77,12 @@ VITE_API_BASE_URL=https://api.yourdomain.tk:8000
 Install miniconda
 ```bash
 wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
+wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-aarch64.sh
 ```
 Run installation script
 ```bash
 bash Miniconda3-latest-Linux-x86_64.sh
+bash Miniconda3-latest-Linux-aarch64.sh
 ```
 Create env
 ```bash
@@ -98,11 +106,24 @@ Create credentials file
 mkdir credentials
 cat > credentials/gcp-service-account.json
 ```
+Build rust wrapper
+```bash
+pip install maturin
+```
+Run the build command in the rust folder so that the python virtual env updates its package
+with the rust wrapper code.
+```bash
+maturin develop --release
+```
 
 Start server
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
 nohup uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4 > server.log 2>&1 &
+```
+
+```bash
+ulimit -v $((40 * 1024 * 1024)) && uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 ## Allow ingress

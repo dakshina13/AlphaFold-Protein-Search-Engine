@@ -3,7 +3,7 @@ import os, re, time
 from os import path
 from datetime import datetime
 from ..code.filtering import filter_results_by_length, filter_results_by_species_name, filter_results_by_taxid
-from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, show_results
+from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, LENGTH_BIN_PATH, show_results
 
 NAME_TO_TAXID_FILE = path.join(MAPS_PATH, "map_name_to_taxid.csv")
 TAXID_FILE = path.join(MAPS_PATH, "map_taxid.bin")
@@ -65,7 +65,7 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     if min_len > 0 or max_len < 50000:
         now = datetime.now()
         print(f"[{now.strftime('%H:%M:%S.%f')}] Filtering by length [{min_len}, {max_len}]...")
-        result, ranks = filter_results_by_length(result, min_len, max_len, LENGTHS_FILE, ranks)
+        result, ranks = filter_results_by_length(result, min_len, max_len, LENGTH_BIN_PATH, ranks)
         print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} results in {YELLOW}{datetime.now()-now}{RESET}.")
     
     total_time = datetime.now() - start_time
