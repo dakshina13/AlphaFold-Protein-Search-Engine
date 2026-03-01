@@ -1,4 +1,5 @@
 import protein_search
+import traceback
 from os import path
 from datetime import datetime
 from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, show_results
@@ -70,6 +71,11 @@ def filter_results_by_length(results: list, min_len: int = 0, max_len: int = 500
         return [], ranks
     
     try:
+        if not path.exists(length_map_file):
+            raise FileNotFoundError(f"Length map file not found: {length_map_file}")
+        # Check length range
+        if min_len > max_len:
+            raise ValueError(f"min_len ({min_len}) > max_len ({max_len})")
         filtered_results = protein_search.filter_by_length(length_map_file, results, min_len,max_len)
         if not ranks:
             return filtered_results, ranks
@@ -79,6 +85,9 @@ def filter_results_by_length(results: list, min_len: int = 0, max_len: int = 500
     except IOError as e:
         print(f"Failed to read index file: {e}\nNo filtering performed.")
         return results, ranks
+    except Exception as e:
+        traceback.print_exc()
+        raise RuntimeError(f"Search failed: {e}") from e
 
 
 if __name__ == "__main__":

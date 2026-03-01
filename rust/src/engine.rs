@@ -328,6 +328,7 @@ impl WildcardSearcher {
                 self.evaluate(other, Some(&left))
             }
             BooleanExpr::Or(l, r) => {
+                // OR can also use the filter, but it must be passed to both sides
                 let left = self.evaluate(l, filter)?;
                 let right = self.evaluate(r, filter)?;
                 Ok(Self::union(&left, &right))
