@@ -38,6 +38,8 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     extra_limit = int(limit * 1.5 + 100)  # Fetch extra results to account for filtering, with a minimum buffer of 100
     query = clean_query(query)
 
+    taxid_file_data: bytes = None
+    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Parsing filter {filter_str}...")
     if len(filter_str) > 0:
         with open(TAXID_FILE, "rb") as f:
             taxid_file_data = f.read()

@@ -272,19 +272,23 @@ def map_taxids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_di
 
 
 def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: str = "protein_offsets.bin") -> list:
+    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetching protein information for {len(ids)} proteins...")
+
+    # Protein names/descriptions
+    start_time = datetime.now()
+    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names and descriptions for {len(ids)} results...")
+
     if fname not in os.listdir(MAPS_PATH):
         print(f"{YELLOW}WARNING: {RESET} Protein name offset file not found in {path.abspath(path.join(MAPS_PATH, fname))}. Creating file...")
         list_offsets_in_info(block, fname)
 
-    start_time = datetime.now()
-    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names for {len(ids)} results...")
-
     offsets = load_offsets_in_info(fname)
 
     now = datetime.now()
-    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched offsets in {YELLOW}{str(now - start_time)}{RESET}.")
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names and descriptions in {YELLOW}{str(now - start_time)}{RESET}.")
 
-    # TaxID info
+    # TaxIDs/Species names
+    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetching species names and TaxIDs for {len(ids)} results...")
     taxid_info: list = []
     if "species.tsv" not in os.listdir(INDEX_PATH):
         print(f"{YELLOW}WARNING: {RESET} TaxID info file not found in {path.abspath(path.join(INDEX_PATH, 'taxid_sorted_by_protid.tsv'))}. Creating file...")
@@ -316,7 +320,7 @@ def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: s
         with open(path.join(INDEX_PATH, "species.tsv"), "r") as fs:
             taxid_info = [line.split("\t") for line in fs.read().splitlines()[1:]]
         
-    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetched TaxID info in {YELLOW}{str(datetime.now() - now)}{RESET}.")
+    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetched TaxID and species info in {YELLOW}{str(datetime.now() - now)}{RESET}.")
     now = datetime.now()
 
     # Sort ids
@@ -372,7 +376,7 @@ def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: s
 
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched information in {YELLOW}{str(now - start_time)}{RESET}.")
-    return [x[1] for x in results]        
+    return [x[1] for x in results]
 
 
 def load_offsets_in_info(fname="protein_offsets.bin") -> list:
