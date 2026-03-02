@@ -138,6 +138,5 @@ fn protein_search(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ProteinSearcher>()?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(search_ranked, m)?)?;
-    // filter_by_length has been removed from the module export
     Ok(())
 }

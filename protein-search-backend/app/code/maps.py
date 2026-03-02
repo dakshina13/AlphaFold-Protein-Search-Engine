@@ -5,9 +5,9 @@ from datetime import datetime
 import concurrent.futures
 import os
 try:
-    from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta, INDEX_PATH, YELLOW, RESET, show_info
+    from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta, INDEX_PATH, YELLOW, RESET
 except:
-    from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta, INDEX_PATH, YELLOW, RESET, show_info
+    from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta, INDEX_PATH, YELLOW, RESET
 
 
 # Translation functions
@@ -81,6 +81,7 @@ def csv2bin_taxid(csv_file: str, bin_file: str, sep: str = ",") -> None:
 
 
 # Map creation functions
+'''
 def _process_blob(i: int, bucket_name: str, blob_name: str, output_dir: str) -> tuple[int, int]:
     """Worker function to process a single blob in parallel."""
     # Instantiating a new client per thread is generally safer for GCS 
@@ -167,6 +168,8 @@ def map_prot_ids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_
             
     print("\nProcess finished.")
 
+
+
 def cat_files(maps_dir: str = MAPS_PATH):
     files = [fname for fname in os.listdir(maps_dir) if "map_entry_id_" in fname]
     files.sort(key=lambda x: int(x.split(".")[0].split("_")[-1]))
@@ -179,7 +182,7 @@ def cat_files(maps_dir: str = MAPS_PATH):
         for fname in files:
             with open(path.join(maps_dir, fname), "r") as fs2:
                 fs.write(fs2.read())
-            
+'''           
 
 def map_taxids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_dir: str = MAPS_PATH, output_binary: bool = True) -> None:
     """
@@ -266,40 +269,6 @@ def map_taxids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_di
         for name in sorted(name_to_taxid_map.keys()):
             taxid = name_to_taxid_map[name]
             f.write(f"{name},{taxid}\n")
-
-# Map parsing functions
-def get_protein_names_from_ids(ids: list) -> list:
-    start_time = datetime.now()
-    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names for {len(ids)} results...")
-    enum = [list(x) for x in enumerate(ids)]
-    enum.sort(key=lambda x: x[1])
-
-    fs = open(path.join(MAPS_PATH, "map_limits.csv"), "r")
-    limits = [list(map(int, line.split(","))) for line in fs.read().splitlines()[1:]]
-    fs.close()
-
-    current_fid = 0
-    lines = None
-    for i in range(len(enum)):
-        _, prot_id = enum[i]
-        while limits[current_fid][2] < prot_id:
-            current_fid += 1
-            lines = None
-
-        if lines == None:
-            try:
-                with open(path.join(MAPS_PATH, f"map_entry_id_{current_fid+1}.txt"), "r") as fs:
-                    lines = fs.readlines()
-            except FileExistsError:
-                print(f"Error: file \"map_entry_id_{current_fid+1}.txt\" does not exist.")
-                break
-
-        enum[i][1] = lines[prot_id - limits[current_fid][1]][:-1]
-
-    enum.sort(key=lambda x: x[0])
-    end_time = datetime.now()
-    print(f"[{end_time.strftime('%H:%M:%S.%f')}] Fetched {len(enum)} ids in {end_time - start_time}.")
-    return [x[1] for x in enum]
 
 
 def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: str = "protein_offsets.bin") -> list:
@@ -433,7 +402,8 @@ def list_offsets_in_info(block: int = 550, fname="protein_offsets.bin") -> None:
     #block_ctr = 0
     with open(path.join(MAPS_PATH, fname), "wb") as fs:
         for i in range(len(lines)):
-            print_progress_bar(i, len(lines), suffix=f"Processing line {i} of {len(lines)}...")
+            if i % 100000 == 0:
+                print_progress_bar(i, len(lines), suffix=f"Processing line {i} of {len(lines)}...")
             offset = len(lines[i])
             if i >= len(lines) - 1:
                 total_offset += offset
@@ -445,7 +415,6 @@ def list_offsets_in_info(block: int = 550, fname="protein_offsets.bin") -> None:
                 total_offset = 0
             block_countdown -= 1
             total_offset += offset
-
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] File created in {YELLOW}{str(now - start_time)}{RESET}.")
 
@@ -533,22 +502,16 @@ def find_row_in_sorted_csv(file_path: str, target: str) -> str | None:
     return None
 
 
-def get_protein_length(prot_id):
-    with open(f"maps/index_{METADATA_FILE_COUNT}-lengths.bin", "rb") as fs:
-        fs.seek(2*prot_id)
-        #print(int.from_bytes(fs.read(2), byteorder="little"))
-
-
 if __name__ == "__main__":
     import random as rd
-    from constants import MAX_PROTEINS
+    from constants import MAX_PROTEINS, show_info
     test_results = [rd.randrange(0, MAX_PROTEINS) for _ in range(1000)]
     with open(path.join(MAPS_PATH, "map_taxid.bin"), "rb") as fs:
         taxid_file_data = fs.read()
 
-    test_info = get_protein_info_from_ids(test_results, taxid_file_data)
-    show_info(test_info, 10)
-
+        test_info = get_protein_info_from_ids(test_results, taxid_file_data)
+        show_info(test_info, 10)
+    
     exit(0)
     clear = False
     while not clear:
@@ -569,5 +532,5 @@ if __name__ == "__main__":
         if input("Proceed with map creation? y/N") == "y":
             clear = True
 
-    map_prot_ids(bucket_name, num_files, save_dir, output_binary=True)
+    #map_prot_ids(bucket_name, num_files, save_dir, output_binary=True)
     map_taxids(bucket_name, num_files, save_dir)

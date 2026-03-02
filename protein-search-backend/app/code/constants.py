@@ -12,7 +12,7 @@ METADATA_COLUMNS: dict = {
 
 INDEX_PATH = f"data/index_{METADATA_FILE_COUNT}"
 MAPS_PATH = f"data/maps_{METADATA_FILE_COUNT}"
-LENGTH_BIN_PATH = f"data/maps_{METADATA_FILE_COUNT}/lengths_{METADATA_FILE_COUNT}.bin"
+# LENGTH_BIN_PATH = f"data/maps_{METADATA_FILE_COUNT}/lengths_{METADATA_FILE_COUNT}.bin"
 # INDEX_PATH = "/mnt/ssd2/index_450"
 # MAPS_PATH = "/mnt/ssd1/maps_450"
 # LENGTH_BIN_PATH = "/mnt/ssd1/maps_450/lengths_450.bin"
