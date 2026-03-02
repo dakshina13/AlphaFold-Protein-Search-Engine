@@ -12,15 +12,35 @@ INFTY = 2147483647
 YELLOW = "\033[93m"
 RESET = "\033[0m"
 
-# Load the index once (this maps the files into memory)
-protein_searcher = protein_search.ProteinSearcher(INDEX_PATH)
+def check_index(root: str) -> bool:
+    print(f"Looking for index files in \"{path.abspath(root)}\"...")
+    files = sorted(os.listdir(root))
+    expected_standalone = ['proteins.tsv', 'seq_offsets.bin', 'sequences.txt']
+    expected_ngram = ['.data', '.offsets', '.skips', '.starts']
+
+    missing_files = [fname for fname in expected_standalone if fname not in files]
+
+    for fname in expected_ngram:
+        for ngram in ['unigram', 'bigram', 'trigram', 'fourgram']:
+            if ngram + fname not in files:
+                missing_files.append(ngram + fname)
+
+    if len(missing_files) == 0:
+        print("All index files located.")
+        return True
+    else:
+        print(f"Error: Missing {len(missing_files)} files:")
+        for fname in missing_files:
+            print(f" • {fname}")
+        return False
+
 
 def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str = "", limit = INFTY, do_ranked_search: bool = True) -> list:
     start_time: datetime = datetime.now()
-    limit *= 1.15 + 10
+    extra_limit = int(limit * 1.15 + 10)
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
     if do_ranked_search:
-        temp = rank_query(query, limit)
+        temp = rank_query(query, extra_limit)
         if len(filter_str) > 0:
             # reorder by prot_id for species filtering
             temp.sort(key=lambda x: x[0])
@@ -29,7 +49,7 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
         ranks = [x[1] for x in temp]
 
     else:
-        result = boolean_query(query, limit)
+        result = boolean_query(query, extra_limit)
         ranks = None
 
     prev_len = len(result)
@@ -70,7 +90,7 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     
     total_time = datetime.now() - start_time
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{total_time}{RESET} and yielded {len(result)} results.")
-    return result, total_time
+    return result[:limit]
 
 
 def clean_query(query: str) -> str:
@@ -91,6 +111,11 @@ def rank_query(query: str, limit: int ):
     """
     query = clean_query(query)
     return list(protein_searcher.search_ranked(query, limit))
+
+
+# Load the index once (this maps the files into memory)
+check_index(INDEX_PATH)
+protein_searcher = protein_search.ProteinSearcher(INDEX_PATH)
 
 
 if __name__ == '__main__':
