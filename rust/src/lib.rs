@@ -12,7 +12,7 @@ fn to_pyerr(e: anyhow::Error) -> PyErr {
 }
 
 /// Helper function to marshal optional Python bounds into the Rust SearchFilters struct.
-fn build_filters(
+pub fn build_filters(
     min_id: Option<u64>,
     max_id: Option<u64>,
     min_len: Option<usize>,

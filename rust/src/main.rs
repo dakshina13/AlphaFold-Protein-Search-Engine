@@ -4,11 +4,15 @@ use protein_search::engine::*;
 use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
 
+// get lib.rs's build_filters function
+use protein_search::build_filters;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut root = "index_1".to_string();
     let mut metadata_dir = "data".to_string();
     let gcs_bucket = "tpadf_metadata_1";
+    let empty_filters = build_filters(None, None, None, None);
 
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 2 {
@@ -19,7 +23,7 @@ async fn main() -> Result<()> {
         let ws =
             WildcardSearcher::new(root).context(format!("Failed to load index from {}", root))?;
         let start = std::time::Instant::now();
-        let m = ws.search(query, limit).context("Search failed")?;
+        let m = ws.search(query, limit, &empty_filters).context("Search failed")?;
         println!(
             "Found {} matches in {:?}\nFirst IDs: {:?}",
             m.len(),
@@ -127,7 +131,7 @@ async fn main() -> Result<()> {
                     match WildcardSearcher::new(&root) {
                         Ok(ws) => {
                             let start = std::time::Instant::now();
-                            match ws.search(query, limit) {
+                            match ws.search(query, limit, &empty_filters) {
                                 Ok(m) => {
                                     println!(
                                         "Found {} matches in {:?}\nFirst IDs: {:?}",
@@ -164,7 +168,7 @@ async fn main() -> Result<()> {
                     match WildcardSearcher::new(&root) {
                         Ok(ws) => {
                             let start = std::time::Instant::now();
-                            match ws.search_ranked(query, limit) {
+                            match ws.search_ranked(query, limit, &empty_filters) {
                                 Ok(m) => {
                                     println!("Top {} matches in {:?}", m.len(), start.elapsed());
                                     for (id, score) in m {
