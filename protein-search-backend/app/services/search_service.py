@@ -81,7 +81,7 @@ class SearchService:
         try:
             results = protein_search(
                 query, min_len, max_len, species, search_limit, do_ranked_search)
-            show_results(results)
+            #show_results(results)
             show_info(results, limit=10)
             return results
         

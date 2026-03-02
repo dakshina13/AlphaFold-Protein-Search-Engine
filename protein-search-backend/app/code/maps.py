@@ -271,57 +271,18 @@ def map_taxids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_di
             f.write(f"{name},{taxid}\n")
 
 
-def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: str = "protein_offsets.bin") -> list:
+def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: int = 550, fname: str = "protein_offsets.bin") -> list:
+    start_time = datetime.now()
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetching protein information for {len(ids)} proteins...")
 
     # Protein names/descriptions
-    start_time = datetime.now()
-    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names and descriptions for {len(ids)} results...")
-
-    if fname not in os.listdir(MAPS_PATH):
-        print(f"{YELLOW}WARNING: {RESET} Protein name offset file not found in {path.abspath(path.join(MAPS_PATH, fname))}. Creating file...")
-        list_offsets_in_info(block, fname)
-
-    offsets = load_offsets_in_info(fname)
-
-    now = datetime.now()
-    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names and descriptions in {YELLOW}{str(now - start_time)}{RESET}.")
+    offsets = fetch_protein_offsets(block, fname)
 
     # TaxIDs/Species names
-    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetching species names and TaxIDs for {len(ids)} results...")
-    taxid_info: list = []
-    if "species.tsv" not in os.listdir(INDEX_PATH):
-        print(f"{YELLOW}WARNING: {RESET} TaxID info file not found in {path.abspath(path.join(INDEX_PATH, 'taxid_sorted_by_protid.tsv'))}. Creating file...")
-        
-        # Species name info
-        with open(path.join(MAPS_PATH, "map_name_to_taxid.csv"), "r") as fs:
-            taxid_name_map = {int(split[1]): split[0] for split in map(lambda x: x.split(','), fs.read().splitlines()[1:])}
-        print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names in {YELLOW}{str(datetime.now() - now)}{RESET}.")
+    taxid_info = fetch_species_tsv(taxid_file_data)
 
-        num_records = len(data) // 16
-
-        for i in range(num_records):
-            offset = i * 16
-            taxid =         int.from_bytes(data[offset:offset+4], byteorder='little')
-            #dirst_prot_id =    int.from_bytes(data[offset+4:offset+8], byteorder='little')
-            #first_file_id = int.from_bytes(data[offset+8:offset+10], byteorder='little')
-            last_prot_id =     int.from_bytes(data[offset+10:offset+14], byteorder='little')
-            #last_file_id =  int.from_bytes(data[offset+14:offset+16], byteorder='little')
-            taxid_info.append([taxid, taxid_name_map.get(taxid, "Unknown"), last_prot_id])
-        
-        taxid_info.sort(key=lambda x: x[2])
-
-
-        with open(path.join(INDEX_PATH, "species.tsv"), "w") as fs:
-            fs.write("taxid\tspecies_name\tlast_prot_id\n")
-            for taxid, species_name, last_prot_id in taxid_info:
-                fs.write(f"{taxid}\t{species_name}\t{last_prot_id}\n")
-    else:
-        with open(path.join(INDEX_PATH, "species.tsv"), "r") as fs:
-            taxid_info = [line.split("\t") for line in fs.read().splitlines()[1:]]
-        
-    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetched TaxID and species info in {YELLOW}{str(datetime.now() - now)}{RESET}.")
     now = datetime.now()
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched TaxID and species info in {YELLOW}{str(now - start_time)}{RESET}.")
 
     # Sort ids
     enum = [list(x) for x in enumerate(ids)]
@@ -378,6 +339,69 @@ def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: s
     print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched information in {YELLOW}{str(now - start_time)}{RESET}.")
     return [x[1] for x in results]
 
+
+def fetch_protein_offsets(block: int, fname: str = "protein_offsets.bin") -> list:
+    start_time = datetime.now()
+    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names and descriptions...")
+
+    if fname not in os.listdir(MAPS_PATH):
+        print(f"{YELLOW}WARNING: {RESET} Protein name offset file not found in {path.abspath(path.join(MAPS_PATH, fname))}. Creating file...")
+        list_offsets_in_info(block, fname)
+
+    offsets = load_offsets_in_info(fname)
+
+    now = datetime.now()
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names and descriptions in {YELLOW}{str(now - start_time)}{RESET}.")
+
+    return offsets
+
+def fetch_species_tsv(taxid_file_data: bytes | str) -> list:
+    start_time = datetime.now()
+    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching species names and TaxIDs...")
+    if type(taxid_file_data) == str:
+        f = open(taxid_file_data, "rb")
+        taxid_file_data = f.read()
+        f.close()
+    
+    if type(taxid_file_data) != bytes:
+        raise TypeError(f"Error reading taxid file: Expected bytes, got {type(taxid_file_data)}")
+
+    taxid_info: list = []
+    if "species.tsv" not in os.listdir(INDEX_PATH):
+        print(f"{YELLOW}WARNING: {RESET} TaxID info file not found in {path.abspath(path.join(INDEX_PATH, 'taxid_sorted_by_protid.tsv'))}. Creating file...")
+        
+        # Species name info
+        with open(path.join(MAPS_PATH, "map_name_to_taxid.csv"), "r") as fs:
+            taxid_name_map = {int(split[1]): split[0] for split in map(lambda x: x.split(','), fs.read().splitlines()[1:])}
+        
+        now = datetime.now()
+        print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names in {YELLOW}{str(now - start_time)}{RESET}.")
+
+        num_records = len(taxid_file_data) // 16
+
+        for i in range(num_records):
+            offset = i * 16
+            taxid =         int.from_bytes(taxid_file_data[offset:offset+4], byteorder='little')
+            #dirst_prot_id =    int.from_bytes(data[offset+4:offset+8], byteorder='little')
+            #first_file_id = int.from_bytes(data[offset+8:offset+10], byteorder='little')
+            last_prot_id =     int.from_bytes(taxid_file_data[offset+10:offset+14], byteorder='little')
+            #last_file_id =  int.from_bytes(data[offset+14:offset+16], byteorder='little')
+            taxid_info.append([taxid, taxid_name_map.get(taxid, "Unknown"), last_prot_id])
+        
+        taxid_info.sort(key=lambda x: x[2])
+
+        with open(path.join(INDEX_PATH, "species.tsv"), "w") as fs:
+            fs.write("taxid\tspecies_name\tlast_prot_id\n")
+            for taxid, species_name, last_prot_id in taxid_info:
+                fs.write(f"{taxid}\t{species_name}\t{last_prot_id}\n")
+    
+    else:
+        with open(path.join(INDEX_PATH, "species.tsv"), "r") as fs:
+            taxid_info = [line.split("\t") for line in fs.read().splitlines()[1:]]
+
+    now = datetime.now()
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names and TaxIDs in {YELLOW}{str(now - start_time)}{RESET}.")
+    return taxid_info
 
 def load_offsets_in_info(fname="protein_offsets.bin") -> list:
     offsets = []
