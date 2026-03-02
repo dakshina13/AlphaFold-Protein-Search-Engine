@@ -510,6 +510,7 @@ if __name__ == "__main__":
     import random as rd
     from constants import MAX_PROTEINS, show_info
     test_results = [rd.randrange(0, MAX_PROTEINS) for _ in range(1000)]
+    taxid_file_data: bytes
     with open(path.join(MAPS_PATH, "map_taxid.bin"), "rb") as fs:
         taxid_file_data = fs.read()
 
