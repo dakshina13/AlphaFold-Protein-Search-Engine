@@ -17,6 +17,8 @@ LENGTH_BIN_PATH = f"data/maps_{METADATA_FILE_COUNT}/lengths_{METADATA_FILE_COUNT
 # MAPS_PATH = "/mnt/ssd1/maps_450"
 # LENGTH_BIN_PATH = "/mnt/ssd1/maps_450/lengths_450.bin"
 MAX_PROTEINS: int = 214683829
+YELLOW = "\033[93m"
+RESET = "\033[0m"
 
 def print_progress_bar(iteration, total, prefix='', suffix='', decimals=1, length=100, fill='█'):
     """
@@ -59,3 +61,10 @@ def show_results(results: list, max_results: int = 10) -> None:
         return
     print(f"Showing {min(len(results), max_results)} of {len(results)} results:")
     print(results[:max_results])
+
+
+def show_info(results: list, limit: int = 10, query: str = None) -> None:
+    print(f"Showing {YELLOW}{min(limit, len(results))}{RESET} of {YELLOW}{len(results)}{RESET} results%s:"%(f" from query \"{YELLOW}{query}{RESET}\"" if query else ""))
+    for row in results[:limit]:
+        name, description, taxid, species = row
+        print(f"> [{YELLOW}{name}{RESET}] {description} from {YELLOW}{species}{RESET} (#{taxid}).")

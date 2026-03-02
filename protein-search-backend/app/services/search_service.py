@@ -5,8 +5,8 @@ Search service - Business logic for search operations using mock data.
 from typing import List, Tuple
 from cachetools import TTLCache
 from ..code.rust_delegated_search import search as protein_search
-from ..code.constants import MAX_PROTEINS, show_results
-from ..code.maps import get_protein_names_from_ids
+from ..code.constants import MAX_PROTEINS, show_info
+from ..code.maps import get_protein_info_from_ids
 
 
 class SearchService:
@@ -80,11 +80,11 @@ class SearchService:
         do_ranked_search: bool = True
     ) -> List[str]:
         try:
-            preliminary_results = protein_search(
+            results = protein_search(
                 query, min_len, max_len, species, search_limit, do_ranked_search)
-            results = get_protein_names_from_ids(preliminary_results)
-            show_results(results)
+            show_info(results, limit=10)
             return results
+        
         except Exception as e:
             print(f"Error during protein search: {e}")
             return []

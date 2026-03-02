@@ -3,14 +3,13 @@ import os, re, time
 from os import path
 from datetime import datetime
 from ..code.filtering import filter_results_by_length, filter_results_by_species_name, filter_results_by_taxid
-from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, LENGTH_BIN_PATH, show_results
+from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, LENGTH_BIN_PATH, show_results, YELLOW, RESET
+from ..code.maps import get_protein_info_from_ids
 
 NAME_TO_TAXID_FILE = path.join(MAPS_PATH, "map_name_to_taxid.csv")
 TAXID_FILE = path.join(MAPS_PATH, "map_taxid.bin")
 LENGTHS_FILE = path.join(MAPS_PATH, "lengths_1.bin")
 INFTY = 2147483647
-YELLOW = "\033[93m"
-RESET = "\033[0m"
 
 def check_index(root: str) -> bool:
     print(f"Looking for index files in \"{path.abspath(root)}\"...")
@@ -59,14 +58,16 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
         return []
 
     if len(filter_str) > 0:
+        with open(TAXID_FILE, "rb") as f:
+            taxid_file_data = f.read()
         try:
             taxid = int(filter_str)
             print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by TaxID {taxid}...")
-            result, ranks = filter_results_by_taxid(result, taxid, TAXID_FILE, ranks)
+            result, ranks = filter_results_by_taxid(result, taxid, taxid_file_data, ranks)
 
         except ValueError:
             print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by Species name \"{filter_str}\"...")
-            result, ranks = filter_results_by_species_name(result, filter_str, NAME_TO_TAXID_FILE, TAXID_FILE, ranks)
+            result, ranks = filter_results_by_species_name(result, filter_str, NAME_TO_TAXID_FILE, taxid_file_data, ranks)
 
         print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} results in {YELLOW}{datetime.now()-now}{RESET}.")
 
@@ -90,7 +91,7 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     
     total_time = datetime.now() - start_time
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{total_time}{RESET} and yielded {len(result)} results.")
-    return result[:limit]
+    return get_protein_info_from_ids(result[:limit], taxid_file_data)
 
 
 def clean_query(query: str) -> str:

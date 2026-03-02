@@ -5,9 +5,9 @@ from datetime import datetime
 import concurrent.futures
 import os
 try:
-    from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta
+    from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta, INDEX_PATH, YELLOW, RESET, show_info
 except:
-    from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta
+    from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta, INDEX_PATH, YELLOW, RESET, show_info
 
 
 # Translation functions
@@ -302,11 +302,139 @@ def get_protein_names_from_ids(ids: list) -> list:
     return [x[1] for x in enum]
 
 
-def load_taxid_info_from_bin_file(bin_file: str, taxid: int) -> tuple[int, int, int, int] | None:
-    #print(bin_file)
-    with open(bin_file, "rb") as f:
-        data = f.read()
+def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: str = "protein_offsets.bin") -> list:
+    if fname not in os.listdir(MAPS_PATH):
+        print(f"{YELLOW}WARNING: {RESET} Protein name offset file not found in {path.abspath(path.join(MAPS_PATH, fname))}. Creating file...")
+        list_offsets_in_info(block, fname)
 
+    start_time = datetime.now()
+    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names for {len(ids)} results...")
+
+    offsets = load_offsets_in_info(fname)
+
+    now = datetime.now()
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched offsets in {YELLOW}{str(now - start_time)}{RESET}.")
+
+    # TaxID info
+    taxid_info: list = []
+    num_records = len(data) // 16
+
+    for i in range(num_records):
+        offset = i * 16
+        taxid =         int.from_bytes(data[offset:offset+4], byteorder='little')
+        #dirst_prot_id =    int.from_bytes(data[offset+4:offset+8], byteorder='little')
+        #first_file_id = int.from_bytes(data[offset+8:offset+10], byteorder='little')
+        last_prot_id =     int.from_bytes(data[offset+10:offset+14], byteorder='little')
+        #last_file_id =  int.from_bytes(data[offset+14:offset+16], byteorder='little')
+        taxid_info.append([taxid, last_prot_id])
+    
+    taxid_info.sort(key=lambda x: x[1])
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched TaxID info in {YELLOW}{str(datetime.now() - now)}{RESET}.")
+    now = datetime.now()
+
+    # Species name info
+    with open(path.join(MAPS_PATH, "map_name_to_taxid.csv"), "r") as fs:
+        taxid_name_map = {int(split[1]): split[0] for split in map(lambda x: x.split(','), fs.read().splitlines()[1:])}
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names in {YELLOW}{str(datetime.now() - now)}{RESET}.")
+
+    # Sort ids
+    enum = [list(x) for x in enumerate(ids)]
+    enum.sort(key=lambda x: x[1])
+
+    fs = open(path.join(INDEX_PATH, "proteins.tsv"), "r", encoding="utf-8")
+
+    current_block = 0
+    current_block_len = offsets[current_block + 1]
+    current_block_offset = 0
+    current_block_data = [x.split("\t") for x in fs.read(current_block_len).splitlines()]
+
+    current_taxid_ptr = 0
+
+    results = []
+    for rank, prot_id in enum:
+        #print(f"Current block: [{current_block * block}, {(current_block + 1) * block - 1}] <- {prot_id}")
+        # get taxid
+        taxid, last_prot_id = taxid_info[current_taxid_ptr]
+        while prot_id > last_prot_id:
+            current_taxid_ptr += 1
+            taxid, last_prot_id = taxid_info[current_taxid_ptr]
+
+        # seek correct block while adding offsets
+        while prot_id > (current_block + 1) * block - 1:
+            current_block += 1
+            current_block_offset += current_block_len
+            current_block_len = offsets[current_block + 1]
+            current_block_data = None
+
+            #print(f"Current block ({current_block}: ???): [{current_block * block}, {current_block * block + block}?]")
+
+        if not current_block_data:
+            #print(f"Reading block [{current_block * block}, {(current_block + 1) * block - 1}]...")
+            fs.seek(current_block_offset)
+            current_block_data = [x.split("\t") for x in fs.read(current_block_len).splitlines()]
+
+        #print(f"Current block ({current_block}: {len(current_block_data)}): [{current_block * block}, {current_block * block + len(current_block_data)}]")
+        #print(f"Current id {prot_id} = {current_block * block} + {prot_id - current_block * block}")
+        try:
+            results.append((rank, [prot_id] + current_block_data[prot_id - current_block * block] + [taxid, taxid_name_map.get(taxid, "Unknown")]))
+        except IndexError:
+            print(f"{YELLOW}WARNING:{RESET} Attempt to read info for non-registered protein #{prot_id}. Continuing with previous proteins.")
+            break
+    fs.close()
+    
+    # resort by rank
+    results.sort(key=lambda x: x[0])
+
+    now = datetime.now()
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched information in {YELLOW}{str(now - start_time)}{RESET}.")
+    return [x[1] for x in results]        
+
+
+def load_offsets_in_info(fname="protein_offsets.bin") -> list:
+    offsets = []
+    with open(path.join(MAPS_PATH, fname), "rb") as fs:
+        buffer = fs.read(4)
+        while buffer:
+            offsets.append(int.from_bytes(buffer, "little"))
+            buffer = fs.read(4)
+
+    return offsets
+
+
+def list_offsets_in_info(block: int = 550, fname="protein_offsets.bin") -> None:
+    start_time = datetime.now()
+    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names...")
+
+    lines: list
+    with open(path.join(INDEX_PATH, "proteins.tsv"), "r") as fs:
+        lines = fs.readlines()
+
+    now = datetime.now()
+    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names in {YELLOW}{str(now - start_time)}{RESET}.")
+
+    total_offset = 0
+    block_countdown = 0
+    #block_ctr = 0
+    with open(path.join(MAPS_PATH, fname), "wb") as fs:
+        for i in range(len(lines)):
+            print_progress_bar(i, len(lines), suffix=f"Processing line {i} of {len(lines)}...")
+            offset = len(lines[i])
+            if i >= len(lines) - 1:
+                total_offset += offset
+            if block_countdown <= 0 or i >= len(lines) - 1:
+                fs.write(total_offset.to_bytes(4, "little"))
+                #print(f"Block %4d: %4d lines, %7d bytes -- last line: \"%s\""%(block_ctr, block - block_countdown, total_offset, lines[i]))
+                #block_ctr += 1
+                block_countdown = block
+                total_offset = 0
+            block_countdown -= 1
+            total_offset += offset
+
+    now = datetime.now()
+    print(f"[{now.strftime('%H:%M:%S.%f')}] File created in {YELLOW}{str(now - start_time)}{RESET}.")
+
+
+def load_taxid_info_from_bin_file(data: bytes, taxid: int) -> tuple[int, int, int, int] | None:
     num_records = len(data) // 16  # 4 + 4 + 2 + 4 + 2 = 16 bytes per record
 
     # since binary is in ascending order of taxid, we can do a binary search
@@ -396,6 +524,16 @@ def get_protein_length(prot_id):
 
 
 if __name__ == "__main__":
+    import random as rd
+    from constants import MAX_PROTEINS
+    test_results = [rd.randrange(0, MAX_PROTEINS) for _ in range(1000)]
+    with open(path.join(MAPS_PATH, "map_taxid.bin"), "rb") as fs:
+        taxid_file_data = fs.read()
+
+    test_info = get_protein_info_from_ids(test_results, taxid_file_data)
+    show_info(test_info, 10)
+
+    exit(0)
     clear = False
     while not clear:
         bucket_name = input("Enter google bucket name (blank for \"tpadf_metadata_1\"): ")

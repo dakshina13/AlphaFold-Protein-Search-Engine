@@ -6,7 +6,7 @@ from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, show_results
 from ..code.maps import load_taxid_info_from_bin_file, find_row_in_sorted_csv
 
 # Filter functions
-def filter_results_by_taxid(results: list, taxid: int, taxid_map_file: str, ranks: list = None) -> list:
+def filter_results_by_taxid(results: list, taxid: int, taxid_file_data: bytes, ranks: list = None) -> list:
     """Filters search results based on taxid using the taxid map file. Assumes results are a sorted list of protein IDs in ascending order."""    
     if len(results) == 0:
         return [], ranks
@@ -14,7 +14,7 @@ def filter_results_by_taxid(results: list, taxid: int, taxid_map_file: str, rank
     first_result_id = results[0]
     last_result_id = results[-1]
 
-    taxid_info = load_taxid_info_from_bin_file(taxid_map_file, taxid)
+    taxid_info = load_taxid_info_from_bin_file(taxid_file_data, taxid)
     if taxid_info is None:
         return [], ranks
     first_line, _, last_line, _ = taxid_info
@@ -49,7 +49,7 @@ def filter_results_by_taxid(results: list, taxid: int, taxid_map_file: str, rank
                 return results[start_index:end_index + 1], ranks[start_index: end_index + 1]
 
 
-def filter_results_by_species_name(results: list, species_name: str, name_to_taxid_file: str, taxid_map_file: str, ranks: list = None) -> list:
+def filter_results_by_species_name(results: list, species_name: str, name_to_taxid_file: str, taxid_file_data: bytes, ranks: list = None) -> list:
     """Filters search results based on species name by first mapping to taxid and then filtering by taxid."""
 
     if len(results) < 1:
@@ -63,7 +63,7 @@ def filter_results_by_species_name(results: list, species_name: str, name_to_tax
     else:
         #print(f"Found species '{species_name}' in name-to-taxid map: {row.strip()}")
         taxid = row.strip().split(",")[-1]
-        return filter_results_by_taxid(results, int(taxid), taxid_map_file, ranks)
+        return filter_results_by_taxid(results, int(taxid), taxid_file_data, ranks)
 
 
 def filter_results_by_length(results: list, min_len: int = 0, max_len: int = 5000, length_map_file: str = path.join(MAPS_PATH, f"lengths_{METADATA_FILE_COUNT}.bin"), ranks: list = None) -> list:
@@ -95,15 +95,17 @@ if __name__ == "__main__":
 
     FILES_TO_SCAN: int = METADATA_FILE_COUNT
     random_result = list(range(100000000, 200000000))
-
+    
+    with open(path.join(MAPS_PATH, "map_taxid.bin"), "rb") as f:
+        taxid_file_data = f.read()
+    
     timer = timeit.Timer(lambda: show_results(filter_results_by_species_name(
-        random_result, "Abies ferreana", path.join(MAPS_PATH, "map_name_to_taxid.csv"), path.join(MAPS_PATH, "map_taxid.bin")
+        random_result, "Abies ferreana", path.join(MAPS_PATH, "map_name_to_taxid.csv"), taxid_file_data
     )))
     elapsed_name = timer.timeit(1)
 
-
     timer = timeit.Timer(lambda: show_results(filter_results_by_taxid(
-        random_result, 1045216, path.join(MAPS_PATH, "map_taxid.bin")
+        random_result, 1045216, taxid_file_data
     )))
     elapsed_taxid = timer.timeit(1)
 
