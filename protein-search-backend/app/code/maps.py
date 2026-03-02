@@ -317,25 +317,38 @@ def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: s
 
     # TaxID info
     taxid_info: list = []
-    num_records = len(data) // 16
+    if "species.tsv" not in os.listdir(INDEX_PATH):
+        print(f"{YELLOW}WARNING: {RESET} TaxID info file not found in {path.abspath(path.join(INDEX_PATH, 'taxid_sorted_by_protid.tsv'))}. Creating file...")
+        
+        # Species name info
+        with open(path.join(MAPS_PATH, "map_name_to_taxid.csv"), "r") as fs:
+            taxid_name_map = {int(split[1]): split[0] for split in map(lambda x: x.split(','), fs.read().splitlines()[1:])}
+        print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names in {YELLOW}{str(datetime.now() - now)}{RESET}.")
 
-    for i in range(num_records):
-        offset = i * 16
-        taxid =         int.from_bytes(data[offset:offset+4], byteorder='little')
-        #dirst_prot_id =    int.from_bytes(data[offset+4:offset+8], byteorder='little')
-        #first_file_id = int.from_bytes(data[offset+8:offset+10], byteorder='little')
-        last_prot_id =     int.from_bytes(data[offset+10:offset+14], byteorder='little')
-        #last_file_id =  int.from_bytes(data[offset+14:offset+16], byteorder='little')
-        taxid_info.append([taxid, last_prot_id])
-    
-    taxid_info.sort(key=lambda x: x[1])
-    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched TaxID info in {YELLOW}{str(datetime.now() - now)}{RESET}.")
+        num_records = len(data) // 16
+
+        for i in range(num_records):
+            offset = i * 16
+            taxid =         int.from_bytes(data[offset:offset+4], byteorder='little')
+            #dirst_prot_id =    int.from_bytes(data[offset+4:offset+8], byteorder='little')
+            #first_file_id = int.from_bytes(data[offset+8:offset+10], byteorder='little')
+            last_prot_id =     int.from_bytes(data[offset+10:offset+14], byteorder='little')
+            #last_file_id =  int.from_bytes(data[offset+14:offset+16], byteorder='little')
+            taxid_info.append([taxid, taxid_name_map.get(taxid, "Unknown"), last_prot_id])
+        
+        taxid_info.sort(key=lambda x: x[2])
+
+
+        with open(path.join(INDEX_PATH, "species.tsv"), "w") as fs:
+            fs.write("taxid\tspecies_name\tlast_prot_id\n")
+            for taxid, species_name, last_prot_id in taxid_info:
+                fs.write(f"{taxid}\t{species_name}\t{last_prot_id}\n")
+    else:
+        with open(path.join(INDEX_PATH, "species.tsv"), "r") as fs:
+            taxid_info = [line.split("\t") for line in fs.read().splitlines()[1:]]
+        
+    print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetched TaxID info in {YELLOW}{str(datetime.now() - now)}{RESET}.")
     now = datetime.now()
-
-    # Species name info
-    with open(path.join(MAPS_PATH, "map_name_to_taxid.csv"), "r") as fs:
-        taxid_name_map = {int(split[1]): split[0] for split in map(lambda x: x.split(','), fs.read().splitlines()[1:])}
-    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names in {YELLOW}{str(datetime.now() - now)}{RESET}.")
 
     # Sort ids
     enum = [list(x) for x in enumerate(ids)]
@@ -354,10 +367,13 @@ def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: s
     for rank, prot_id in enum:
         #print(f"Current block: [{current_block * block}, {(current_block + 1) * block - 1}] <- {prot_id}")
         # get taxid
-        taxid, last_prot_id = taxid_info[current_taxid_ptr]
+        taxid, species_name, last_prot_id = taxid_info[current_taxid_ptr]
+        last_prot_id = int(last_prot_id)
+
         while prot_id > last_prot_id:
             current_taxid_ptr += 1
-            taxid, last_prot_id = taxid_info[current_taxid_ptr]
+            taxid, species_name, last_prot_id = taxid_info[current_taxid_ptr]
+            last_prot_id = int(last_prot_id)
 
         # seek correct block while adding offsets
         while prot_id > (current_block + 1) * block - 1:
@@ -376,7 +392,7 @@ def get_protein_info_from_ids(ids: list, data: bytes, block: int = 550, fname: s
         #print(f"Current block ({current_block}: {len(current_block_data)}): [{current_block * block}, {current_block * block + len(current_block_data)}]")
         #print(f"Current id {prot_id} = {current_block * block} + {prot_id - current_block * block}")
         try:
-            results.append((rank, [prot_id] + current_block_data[prot_id - current_block * block] + [taxid, taxid_name_map.get(taxid, "Unknown")]))
+            results.append((rank, [prot_id] + current_block_data[prot_id - current_block * block] + [int(taxid), species_name]))
         except IndexError:
             print(f"{YELLOW}WARNING:{RESET} Attempt to read info for non-registered protein #{prot_id}. Continuing with previous proteins.")
             break
