@@ -15,7 +15,6 @@ const Home: React.FC = () => {
 
   const [minLength, setMinLength] = useState(MIN_PROTEIN_LENGTH);
   const [maxLength, setMaxLength] = useState(MAX_PROTEIN_LENGTH);
-  const [isRankedSearch, setIsRankedSearch] = useState(false);
   const [limit, setLimit] = useState(10);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +47,6 @@ const Home: React.FC = () => {
   const handleSearch = async (doRankedSearch: boolean) => {
     setIsLoading(true);
     setError(null);
-    setIsRankedSearch(doRankedSearch); // Update state for navigation
 
     try {
       // Build API query parameters
