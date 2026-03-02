@@ -12,6 +12,13 @@ except:
 
 # Translation functions
 def bin2txt_lengths(bin_file: str, output_file: str) -> None:
+    """Reads a binary file containing protein length distributions and writes it to a human-readable text file.
+    Format: <uint32 taxid><uint32 first_line><uint16 first_file_id><uint32 last_line><uint16 last_file_id>
+
+    Args:
+        bin_file (str): Path to the binary file.
+        output_file (str): Path to the output text file.
+    """
     with open(bin_file, "rb") as f:
         data = f.read()
     
@@ -41,7 +48,14 @@ def bin2txt_lengths(bin_file: str, output_file: str) -> None:
 
 
 def bin2csv_taxid(bin_file: str, output_file: str, sep: str = ",") -> None:
-    # Format: <uint32 taxid><uint32 first_line><uint16 first_file_id><uint32 last_line><uint16 last_file_id>
+    """Reads a binary file containing taxid mapping information and writes it to a CSV file.
+    Format: <uint32 taxid><uint32 first_line><uint16 first_file_id><uint32 last_line><uint16 last_file_id>
+
+    Args:
+        bin_file (str): Path to the binary file.
+        output_file (str): Path to the output CSV file.
+        sep (str, optional): Separator for CSV fields. Defaults to ",".
+    """
     with open(bin_file, "rb") as f:
         data = f.read()
     
@@ -61,6 +75,13 @@ def bin2csv_taxid(bin_file: str, output_file: str, sep: str = ",") -> None:
 
 
 def csv2bin_taxid(csv_file: str, bin_file: str, sep: str = ",") -> None:
+    """Converts a CSV file containing taxid mapping information to a binary file.
+
+    Args:
+        csv_file (str): Path to the input CSV file.
+        bin_file (str): Path to the output binary file.
+        sep (str, optional): Separator for CSV fields. Defaults to ",".
+    """
     with open(csv_file, "r") as f:
         lines = f.readlines()[1:]  # Skip header
 
@@ -78,115 +99,17 @@ def csv2bin_taxid(csv_file: str, bin_file: str, sep: str = ",") -> None:
             f.write(first_file_id.to_bytes(2, byteorder='little'))
             f.write(last_line.to_bytes(4, byteorder='little'))
             f.write(last_file_id.to_bytes(2, byteorder='little'))
-
-
-# Map creation functions
-'''
-def _process_blob(i: int, bucket_name: str, blob_name: str, output_dir: str) -> tuple[int, int]:
-    """Worker function to process a single blob in parallel."""
-    # Instantiating a new client per thread is generally safer for GCS 
-    # to avoid underlying connection pool contention.
-    storage_client = storage.Client.create_anonymous_client()
-    bucket = storage_client.bucket(bucket_name)
-    blob = bucket.blob(blob_name)
     
-    # Download and decompress
-    compressed: bytes = blob.download_as_bytes()
-    decompressed: str = gzip.decompress(compressed).decode('utf-8')
-    lines = decompressed.splitlines()[1:]
-    
-    # Extract protein names 
-    # (Using list comprehension is slightly faster and more Pythonic than map + lambda)
-    prot_names = [line.split(",")[2] for line in lines]
-    
-    # Write to individual map_entry file
-    output_file = path.join(output_dir, f"map_entry_id_{i}.txt")
-    with open(output_file, "w") as fs:
-        fs.writelines(f"{name}\n" for name in prot_names)
-        
-    # Return the file index and how many proteins were found to update limits later
-    return i, len(prot_names)
-
-
-def map_prot_ids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_dir: str = MAPS_PATH) -> None:
-    start_time = datetime.now()
-    storage_client = storage.Client.create_anonymous_client()
-    bucket = storage_client.bucket(bucket_name)
-    print(f"Connected to bucket \"{bucket.name}\".")
-
-    # Get and filter blobs
-    iterator = bucket.list_blobs()
-    files = [blob.name for blob in iterator if blob.name.startswith("metadata-")]
-    files = files[:num_files]
-    files.sort()
-
-    # Prepare limits file header
-    limits_file = path.join(MAPS_PATH, "map_limits.csv")
-    with open(limits_file, "w") as fs:
-        fs.write("id,start,end\n")
-
-    results = []
-    completed = 0
-    total_files = len(files)
-
-    # Parallelize downloads and parsing
-    # Adjust max_workers depending on your network bandwidth (10-20 is usually a good sweet spot)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-        # Submit all tasks (index i starts at 1 to match your original script)
-        futures = [
-            executor.submit(_process_blob, i + 1, bucket_name, blob_name, output_dir)
-            for i, blob_name in enumerate(files)
-        ]
-
-        # Process results as they complete to keep the progress bar updating
-        for future in concurrent.futures.as_completed(futures):
-            try:
-                result = future.result()
-                results.append(result)
-                completed += 1
-                
-                # Update progress bar
-                print_progress_bar(
-                    completed, total_files, length=50, 
-                    suffix=f"Processed {completed}/{total_files} files...", 
-                    prefix=f"{calculate_elapsed(start_time)}/{calculate_eta(start_time, completed, total_files)}"
-                )
-            except Exception as e:
-                print(f"\nError processing a file: {e}")
-
-    # Synchronous wrap-up: Update map_limits.csv in the correct order
-    print("\nUpdating map_limits.csv...")
-    
-    # Since threads finish at random times, we must sort the results back by index `i`
-    results.sort(key=lambda x: x[0])
-    
-    last = 0
-    with open(limits_file, "a") as fs:
-        for i, count in results:
-            fs.write(f"{i},{last},{last + count - 1}\n")
-            last += count
-            
-    print("\nProcess finished.")
-
-
-
-def cat_files(maps_dir: str = MAPS_PATH):
-    files = [fname for fname in os.listdir(maps_dir) if "map_entry_id_" in fname]
-    files.sort(key=lambda x: int(x.split(".")[0].split("_")[-1]))
-
-    print(files[:3], "...", files[-3:])
-    if input("Proceed? (y/n) ") != "y":
-        return
-    
-    with open(path.join(maps_dir, "map_entry_id.txt"), "w") as fs:
-        for fname in files:
-            with open(path.join(maps_dir, fname), "r") as fs2:
-                fs.write(fs2.read())
-'''           
 
 def map_taxids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_dir: str = MAPS_PATH, output_binary: bool = True) -> None:
-    """
+    f"""
     Scans metadata files sequentially to generate a map of first and last occurrences of each taxid.
+
+    Args:
+        bucket_name (str): Name of the Google Cloud Storage bucket containing metadata files.
+        num_files (int, optional): Number of metadata files to process. Defaults to {METADATA_FILE_COUNT}.
+        output_dir (str, optional): Directory to save the output map files. Defaults to {MAPS_PATH}.
+        output_binary (bool, optional): Whether to save the map in binary format. If False, saves as CSV. Defaults to True.
     """
     start_time = datetime.now()
     storage_client: storage.Client = storage.Client.create_anonymous_client()
@@ -272,6 +195,17 @@ def map_taxids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_di
 
 
 def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: int = 550, fname: str = "protein_offsets.bin") -> list:
+    """Fetches protein information (name, description, taxid, species) for a list of protein IDs.
+
+    Args:
+        ids (list): List of numeric protein IDs to fetch information for.
+        taxid_file_data (bytes | str): The raw data or path to the taxid mapping file.
+        block (int, optional): The number of proteins per block in the protein offsets file. Defaults to 550.
+        fname (str, optional): The name of the protein offsets file. Defaults to "protein_offsets.bin".
+
+    Returns:
+        list: A list of lists containing the rank and protein information for each requested ID.
+    """
     start_time = datetime.now()
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetching protein information for {len(ids)} proteins...")
 
@@ -340,22 +274,79 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
     return [x[1] for x in results]
 
 
-def fetch_protein_offsets(block: int, fname: str = "protein_offsets.bin") -> list:
+def fetch_protein_offsets(block: int = 550, fname: str = "protein_offsets.bin") -> list:
+    """Loads meta information to parse the proteins.tsv file from the protein offsets file and creates it if it doesn't exist.
+
+    Args:
+        block (int, optional): block size used in the protein offsets file (number of proteins per block). Defaults to 550.
+        fname (str, optional): The name of the protein offsets file. Defaults to "protein_offsets.bin".
+
+    Returns:
+        list: A list of integers representing the byte offsets for each block in the protein file.
+    """
     start_time = datetime.now()
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names and descriptions...")
 
     if fname not in os.listdir(MAPS_PATH):
         print(f"{YELLOW}WARNING: {RESET} Protein name offset file not found in {path.abspath(path.join(MAPS_PATH, fname))}. Creating file...")
-        list_offsets_in_info(block, fname)
+        
+        now2 = datetime.now()
+        print(f"[{now.strftime('%H:%M:%S.%f')}] Fetching protein names...")
 
-    offsets = load_offsets_in_info(fname)
+        lines: list
+        with open(path.join(INDEX_PATH, "proteins.tsv"), "r") as fs:
+            lines = fs.readlines()
+
+        now = datetime.now()
+        print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names in {YELLOW}{str(now - now2)}{RESET}.")
+
+        total_offset = 0
+        block_countdown = 0
+        #block_ctr = 0
+        with open(path.join(MAPS_PATH, fname), "wb") as fs:
+            for i in range(len(lines)):
+                if i % 100000 == 0:
+                    print_progress_bar(i, len(lines), suffix=f"Processing line {i} of {len(lines)}...")
+                offset = len(lines[i])
+                if i >= len(lines) - 1:
+                    total_offset += offset
+                if block_countdown <= 0 or i >= len(lines) - 1:
+                    fs.write(total_offset.to_bytes(4, "little"))
+                    #print(f"Block %4d: %4d lines, %7d bytes -- last line: \"%s\""%(block_ctr, block - block_countdown, total_offset, lines[i]))
+                    #block_ctr += 1
+                    block_countdown = block
+                    total_offset = 0
+                block_countdown -= 1
+                total_offset += offset
+
+        now = datetime.now()
+        print(f"[{now.strftime('%H:%M:%S.%f')}] File created in {YELLOW}{str(now - now2)}{RESET}.")
+
+    offsets = []
+    with open(path.join(MAPS_PATH, fname), "rb") as fs:
+        buffer = fs.read(4)
+        while buffer:
+            offsets.append(int.from_bytes(buffer, "little"))
+            buffer = fs.read(4)
 
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names and descriptions in {YELLOW}{str(now - start_time)}{RESET}.")
 
     return offsets
 
-def fetch_species_tsv(taxid_file_data: bytes | str) -> list:
+def fetch_species_tsv(taxid_file_data: bytes | str, fname: str = 'species.tsv') -> list:
+    """Loads species names and TaxIDs from species.tsv file or creates it from the taxid mapping file if it doesn't exist.
+
+    Args:
+        taxid_file_data (bytes | str): The raw data or path to the taxid mapping file.
+        fname (str, optional): The name of the species info file. Defaults to 'species.tsv'.
+
+    Raises:
+        TypeError: If the taxid_file_data is not of type bytes or str, an error is raised indicating an issue with reading the taxid file.
+
+    Returns:
+        list: A list of lists containing taxid, species name, and last protein ID for each species.
+    """
     start_time = datetime.now()
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching species names and TaxIDs...")
     if type(taxid_file_data) == str:
@@ -367,8 +358,8 @@ def fetch_species_tsv(taxid_file_data: bytes | str) -> list:
         raise TypeError(f"Error reading taxid file: Expected bytes, got {type(taxid_file_data)}")
 
     taxid_info: list = []
-    if "species.tsv" not in os.listdir(INDEX_PATH):
-        print(f"{YELLOW}WARNING: {RESET} TaxID info file not found in {path.abspath(path.join(INDEX_PATH, 'taxid_sorted_by_protid.tsv'))}. Creating file...")
+    if fname not in os.listdir(INDEX_PATH):
+        print(f"{YELLOW}WARNING: {RESET} TaxID info file not found in {path.abspath(path.join(INDEX_PATH, fname))}. Creating file...")
         
         # Species name info
         with open(path.join(MAPS_PATH, "map_name_to_taxid.csv"), "r") as fs:
@@ -403,51 +394,17 @@ def fetch_species_tsv(taxid_file_data: bytes | str) -> list:
     print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names and TaxIDs in {YELLOW}{str(now - start_time)}{RESET}.")
     return taxid_info
 
-def load_offsets_in_info(fname="protein_offsets.bin") -> list:
-    offsets = []
-    with open(path.join(MAPS_PATH, fname), "rb") as fs:
-        buffer = fs.read(4)
-        while buffer:
-            offsets.append(int.from_bytes(buffer, "little"))
-            buffer = fs.read(4)
-
-    return offsets
-
-
-def list_offsets_in_info(block: int = 550, fname="protein_offsets.bin") -> None:
-    start_time = datetime.now()
-    print(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names...")
-
-    lines: list
-    with open(path.join(INDEX_PATH, "proteins.tsv"), "r") as fs:
-        lines = fs.readlines()
-
-    now = datetime.now()
-    print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names in {YELLOW}{str(now - start_time)}{RESET}.")
-
-    total_offset = 0
-    block_countdown = 0
-    #block_ctr = 0
-    with open(path.join(MAPS_PATH, fname), "wb") as fs:
-        for i in range(len(lines)):
-            if i % 100000 == 0:
-                print_progress_bar(i, len(lines), suffix=f"Processing line {i} of {len(lines)}...")
-            offset = len(lines[i])
-            if i >= len(lines) - 1:
-                total_offset += offset
-            if block_countdown <= 0 or i >= len(lines) - 1:
-                fs.write(total_offset.to_bytes(4, "little"))
-                #print(f"Block %4d: %4d lines, %7d bytes -- last line: \"%s\""%(block_ctr, block - block_countdown, total_offset, lines[i]))
-                #block_ctr += 1
-                block_countdown = block
-                total_offset = 0
-            block_countdown -= 1
-            total_offset += offset
-    now = datetime.now()
-    print(f"[{now.strftime('%H:%M:%S.%f')}] File created in {YELLOW}{str(now - start_time)}{RESET}.")
-
 
 def load_taxid_info_from_bin_file(data: bytes, taxid: int) -> tuple[int, int, int, int] | None:
+    """Loads TaxID information from the binary file data.
+
+    Args:
+        data (bytes): The raw binary data containing TaxID information.
+        taxid (int): The TaxID to search for.
+
+    Returns:
+        tuple[int, int, int, int] | None: A tuple containing (first_line, first_file_id, last_line, last_file_id) if the taxid is found, otherwise None.
+    """
     num_records = len(data) // 16  # 4 + 4 + 2 + 4 + 2 = 16 bytes per record
 
     # since binary is in ascending order of taxid, we can do a binary search
