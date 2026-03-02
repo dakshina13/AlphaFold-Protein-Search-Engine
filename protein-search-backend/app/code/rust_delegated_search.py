@@ -2,7 +2,7 @@ import protein_search
 import os, re, time
 from os import path
 from datetime import datetime
-from ..code.filtering import filter_results_by_length, filter_results_by_species_name, filter_results_by_taxid
+from ..code.filtering import filter_results_by_length, filter_results_by_species_name, filter_results_by_taxid, get_species_bounds, get_taxid_bounds
 from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, LENGTH_BIN_PATH, show_results, YELLOW, RESET
 from ..code.maps import get_protein_info_from_ids
 
@@ -36,10 +36,33 @@ def check_index(root: str) -> bool:
 
 def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str = "", limit = INFTY, do_ranked_search: bool = True) -> list:
     start_time: datetime = datetime.now()
-    extra_limit = int(limit * 1.15 + 10)
+    extra_limit = int(limit * 1.5 + 100)  # Fetch extra results to account for filtering, with a minimum buffer of 100
+
+
+    if len(filter_str) > 0:
+        with open(TAXID_FILE, "rb") as f:
+            taxid_file_data = f.read()
+        try:
+            taxid = int(filter_str)
+            print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by TaxID {taxid}...")
+            taxid_bounds = get_taxid_bounds(taxid, taxid_file_data)
+
+        except ValueError:
+            print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filtering by Species name \"{filter_str}\"...")
+            taxid_bounds = get_species_bounds(filter_str, NAME_TO_TAXID_FILE, taxid_file_data)
+
+        if taxid_bounds is None:
+            print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] No matching species found for filter \"{filter_str}\". Returning 0 results.")
+            return []
+        else:
+            min_id, max_id = taxid_bounds
+            print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Found filter bounds: [{min_id}, {max_id}]. Applying filter to search...")
+    else:
+        min_id, max_id = None, None
+
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
     if do_ranked_search:
-        temp = rank_query(query, extra_limit)
+        temp = rank_query(query, extra_limit, min_id, max_id, min_len, max_len)
         if len(filter_str) > 0:
             # reorder by prot_id for species filtering
             temp.sort(key=lambda x: x[0])
@@ -48,12 +71,13 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
         ranks = [x[1] for x in temp]
 
     else:
-        result = boolean_query(query, extra_limit)
+        result = boolean_query(query, extra_limit, min_id, max_id, min_len, max_len)
         ranks = None
 
     prev_len = len(result)
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] Query returned {len(result)} results in {YELLOW}{str(now - start_time)}{RESET}.")
+    """
     if prev_len < 1:
         return []
 
@@ -88,9 +112,12 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
         print(f"[{now.strftime('%H:%M:%S.%f')}] Filtering by length [{min_len}, {max_len}]...")
         result, ranks = filter_results_by_length(result, min_len, max_len, LENGTH_BIN_PATH, ranks)
         print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Filter removed {prev_len - len(result)} results in {YELLOW}{datetime.now()-now}{RESET}.")
-    
+    """
     total_time = datetime.now() - start_time
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{total_time}{RESET} and yielded {len(result)} results.")
+    
+    show_results(result)
+    
     return get_protein_info_from_ids(result[:limit], taxid_file_data)
 
 
@@ -100,18 +127,18 @@ def clean_query(query: str) -> str:
     return CLEAN_RE.sub('', query)
 
 
-def boolean_query(query: str, limit: int | None = None):
+def boolean_query(query: str, limit: int | None = None, min_id: int | None = None, max_id: int | None = None, min_len: int | None = None, max_len: int | None = None) -> list:
     """Pass query directly to Rust. Rust handles all parsing and error reporting."""
     query = clean_query(query)
-    return list(protein_searcher.search(query, limit))
+    return list(protein_searcher.search(query, limit, min_id, max_id, min_len, max_len))
 
 
-def rank_query(query: str, limit: int ):
+def rank_query(query: str, limit: int, min_id: int | None = None, max_id: int | None = None, min_len: int | None = None, max_len: int | None = None) -> list:
     """
     Evaluate a boolean query and return ranked results.
     """
     query = clean_query(query)
-    return list(protein_searcher.search_ranked(query, limit))
+    return list(protein_searcher.search_ranked(query, limit, min_id, max_id, min_len, max_len))
 
 
 # Load the index once (this maps the files into memory)

@@ -66,5 +66,5 @@ def show_results(results: list, max_results: int = 10) -> None:
 def show_info(results: list, limit: int = 10, query: str = None) -> None:
     print(f"Showing {YELLOW}{min(limit, len(results))}{RESET} of {YELLOW}{len(results)}{RESET} results%s:"%(f" from query \"{YELLOW}{query}{RESET}\"" if query else ""))
     for row in results[:limit]:
-        name, description, taxid, species = row
-        print(f"> [{YELLOW}{name}{RESET}] {description} from {YELLOW}{species}{RESET} (#{taxid}).")
+        prot_id, name, description, taxid, species = row
+        print(f"#%09d [{YELLOW}{name}{RESET}] {description} from {YELLOW}{species}{RESET} (#{taxid})."%prot_id)

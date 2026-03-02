@@ -33,6 +33,13 @@ pub struct GcsItem {
     pub media_link: String,
 }
 
+// Add this struct near the top of engine.rs
+#[derive(Debug, Clone, Default)]
+pub struct SearchFilters {
+    pub doc_id_range: Option<(u64, u64)>,   // (min_id, max_id) inclusive bounds for TaxID/Species
+    pub length_range: Option<(usize, usize)>, // (min_len, max_len) inclusive bounds for protein length
+}
+
 pub struct PositionalCursor<'a> {
     pub data: &'a [u8],
     pub skips: &'a [u8],
@@ -313,26 +320,27 @@ impl WildcardSearcher {
         }
     }
 
-    pub fn evaluate(&self, expr: &BooleanExpr, filter: Option<&[u64]>, limit: Option<usize>) -> Result<Vec<u64>> {
+    // Update evaluate to pass filters down the recursive chain
+    pub fn evaluate(&self, expr: &BooleanExpr, filter: Option<&[u64]>, limit: Option<usize>, filters: &SearchFilters) -> Result<Vec<u64>> {
         match expr {
-            BooleanExpr::Pattern(p) => self.search_internal(p, limit, filter),
+            BooleanExpr::Pattern(p) => self.search_internal(p, limit, filter, filters),
             BooleanExpr::And(l, r) => {
                 let (rare, other) = if self.estimate_count(l) <= self.estimate_count(r) { (l, r) } else { (r, l) };
-                let left = self.evaluate(rare, filter, None)?;
+                let left = self.evaluate(rare, filter, None, filters)?;
                 if left.is_empty() { return Ok(Vec::new()); }
-                self.evaluate(other, Some(&left), limit)
+                self.evaluate(other, Some(&left), limit, filters)
             }
             BooleanExpr::Or(l, r) => {
-                let left = self.evaluate(l, filter, None)?;
-                let right = self.evaluate(r, filter, None)?;
+                let left = self.evaluate(l, filter, None, filters)?;
+                let right = self.evaluate(r, filter, None, filters)?;
                 let mut res = Self::union(&left, &right);
                 if let Some(l) = limit { res.truncate(l); }
                 Ok(res)
             }
             BooleanExpr::AndNot(l, r) => {
-                let left = self.evaluate(l, filter, None)?;
+                let left = self.evaluate(l, filter, None, filters)?;
                 if left.is_empty() { return Ok(Vec::new()); }
-                let right = self.evaluate(r, Some(&left), None)?;
+                let right = self.evaluate(r, Some(&left), None, filters)?;
                 let mut res = Self::difference(&left, &right);
                 if let Some(l) = limit { res.truncate(l); }
                 Ok(res)
@@ -524,23 +532,25 @@ impl WildcardSearcher {
         false
     }
 
-    pub fn search(&self, query: &str, limit: Option<usize>) -> Result<Vec<u64>> {
+    // Update search signature
+    pub fn search(&self, query: &str, limit: Option<usize>, filters: &SearchFilters) -> Result<Vec<u64>> {
         let q = query.trim();
         if !q.contains('&') && !q.contains('~') && (q.contains('.') || q.contains('*')) {
-            let res = self.search_internal(q, limit, None)?;
+            let res = self.search_internal(q, limit, None, filters)?;
             if !res.is_empty() { return Ok(res); }
         }
         if q.contains('&') || q.contains('|') || q.contains('~') || q.contains('(') {
             let tokens = Self::tokenize(q); let mut pos = 0;
             let expr = Self::parse_expr(&tokens, &mut pos)?;
             if pos < tokens.len() { return Err(anyhow::anyhow!("Unexpected token at position {}: {}", pos, tokens[pos])); }
-            self.evaluate(&expr, None, limit)
+            self.evaluate(&expr, None, limit, filters)
         } else {
-            self.search_internal(q, limit, None)
+            self.search_internal(q, limit, None, filters)
         }
     }
 
-    pub fn search_internal(&self, query: &str, limit: Option<usize>, doc_filter: Option<&[u64]>) -> Result<Vec<u64>> {
+    // Update search_internal to actively apply the filters BEFORE pushing to results
+    pub fn search_internal(&self, query: &str, limit: Option<usize>, doc_filter: Option<&[u64]>, filters: &SearchFilters) -> Result<Vec<u64>> {
         let mut q = query.trim();
         let starts_with_anchor = q.starts_with('^'); if starts_with_anchor { q = &q[1..]; }
         let ends_with_anchor = q.ends_with('$'); if ends_with_anchor { q = &q[..q.len() - 1]; }
@@ -556,6 +566,7 @@ impl WildcardSearcher {
         if is_fast_path && doc_filter.is_none() {
             let mut results = Vec::new();
             let mut heap = BinaryHeap::new();
+            // ... [Cursor initialization remains exactly the same] ...
             let mut cursors: Vec<PositionalCursor> = segments[0].iter().filter_map(|s| {
                 let info = match s.len() {
                     1 => self.s1.get_term_info(s.as_bytes()[0..1].try_into().unwrap()),
@@ -577,6 +588,31 @@ impl WildcardSearcher {
 
             let s_len = segments[0][0].len() as u16;
             while let Some(Reverse((doc_id, idx))) = heap.pop() {
+                // --- APPLY FILTERS HERE FOR FAST PATH ---
+                let mut valid_doc = true;
+                
+                // 1. Doc ID Filter (TaxID/Species)
+                if let Some((min_id, max_id)) = filters.doc_id_range {
+                    if doc_id < min_id || doc_id > max_id { valid_doc = false; }
+                }
+
+                // 2. Length Filter
+                if valid_doc && filters.length_range.is_some() {
+                    if let (Some(ref _s_data), Some(ref s_off)) = (self.seq_data.as_ref(), self.seq_offsets.as_ref()) {
+                        let start = u64::from_le_bytes(s_off[doc_id as usize * 8..doc_id as usize * 8 + 8].try_into().unwrap());
+                        let end = u64::from_le_bytes(s_off[(doc_id as usize + 1) * 8..(doc_id as usize + 1) * 8 + 8].try_into().unwrap());
+                        let len = (end - start) as usize;
+                        let (min_len, max_len) = filters.length_range.unwrap();
+                        if len < min_len || len > max_len { valid_doc = false; }
+                    }
+                }
+
+                if !valid_doc {
+                    if cursors[idx].next() { heap.push(Reverse((cursors[idx].current_doc, idx))); }
+                    continue; 
+                }
+                // --- END FILTERS ---
+
                 let mut doc_matched = true;
                 if starts_with_anchor || ends_with_anchor {
                     doc_matched = false;
@@ -595,6 +631,7 @@ impl WildcardSearcher {
                 
                 if doc_matched {
                     results.push(doc_id);
+                    // Since we've pre-filtered, max_m is now a true representation of valid matched documents
                     if results.len() >= max_m { 
                         results.sort_unstable(); results.dedup();
                         return Ok(results); 
@@ -691,11 +728,30 @@ impl WildcardSearcher {
                     let b = word.trailing_zeros();
                     let d = w_idx * 64 + b as usize;
                     if d >= num_docs { break; }
-                    if let Some(ref s_off) = self.seq_offsets {
-                        let start = u64::from_le_bytes(s_off[d * 8..d * 8 + 8].try_into().unwrap());
-                        let end = u64::from_le_bytes(s_off[(d + 1) * 8..(d + 1) * 8 + 8].try_into().unwrap());
-                        if (end - start) as u16 >= min_query_len { chunk_candidates.push(d as u64); }
-                    } else { chunk_candidates.push(d as u64); }
+                    
+                    // --- APPLY FILTERS HERE FOR GENERAL PATH ---
+                    let mut valid_doc = true;
+                    if let Some((min_id, max_id)) = filters.doc_id_range {
+                        if (d as u64) < min_id || (d as u64) > max_id { valid_doc = false; }
+                    }
+
+                    if valid_doc {
+                        if let Some(ref s_off) = self.seq_offsets {
+                            let start = u64::from_le_bytes(s_off[d * 8..d * 8 + 8].try_into().unwrap());
+                            let end = u64::from_le_bytes(s_off[(d + 1) * 8..(d + 1) * 8 + 8].try_into().unwrap());
+                            let len = (end - start) as usize;
+                            
+                            if let Some((min_len, max_len)) = filters.length_range {
+                                if len < min_len || len > max_len { valid_doc = false; }
+                            }
+                            
+                            if valid_doc && (len as u16) >= min_query_len { chunk_candidates.push(d as u64); }
+                        } else { 
+                            chunk_candidates.push(d as u64); 
+                        }
+                    }
+                    // --- END FILTERS ---
+
                     word &= word.wrapping_sub(1);
                 }
             }
@@ -764,9 +820,11 @@ impl WildcardSearcher {
         Ok(results)
     }
 
-    pub fn search_ranked(&self, query: &str, limit: usize) -> Result<Vec<(u64, f32)>> {
+// search_ranked needs the filters passed through as well
+    pub fn search_ranked(&self, query: &str, limit: usize, filters: &SearchFilters) -> Result<Vec<(u64, f32)>> {
         let q = query.trim();
-        let matches = self.search(q, Some(1000000))?;
+        // apply the filters during the massive collection
+        let matches = self.search(q, Some(1000000), filters)?; 
         if matches.is_empty() { return Ok(Vec::new()); }
         let mut flattened = Vec::new();
         if q.contains('&') || q.contains('|') || q.contains('~') || q.contains('(') {

@@ -5,7 +5,7 @@ Search service - Business logic for search operations using mock data.
 from typing import List, Tuple
 from cachetools import TTLCache
 from ..code.rust_delegated_search import search as protein_search
-from ..code.constants import MAX_PROTEINS, show_info
+from ..code.constants import MAX_PROTEINS, show_info, show_results
 from ..code.maps import get_protein_info_from_ids
 
 
@@ -82,6 +82,7 @@ class SearchService:
         try:
             results = protein_search(
                 query, min_len, max_len, species, search_limit, do_ranked_search)
+            show_results(results)
             show_info(results, limit=10)
             return results
         
