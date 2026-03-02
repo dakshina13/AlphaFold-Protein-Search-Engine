@@ -18,8 +18,9 @@ sudo mkfs.ext4 -m 0 -F -E lazy_itable_init=0,lazy_journal_init=0 /dev/nvme4n1
 sudo mount -o discard,defaults /dev/nvme4n1 /mnt/ssd4
 sudo chmod o+rwx /mnt/ssd4
 
-mkdir -p /mnt/ssd1/index_1
-gcloud storage cp gs://tpadf_metadata_1/index_1_2/* /mnt/ssd1/index_1/.
+mkdir -p /mnt/ssd1/maps_450
+cd /mnt/ssd1/maps_450
+gcloud storage cp gs://tpadf_metadata_1/maps_450/* .
 
 mkdir -p /mnt/ssd2/index_450
 gcloud storage cp gs://tpadf_metadata_1/index_450_2/bigram.data /mnt/ssd2/index_450/.
@@ -38,4 +39,3 @@ ln -s /mnt/ssd3/index_450/trigram.data /mnt/ssd2/index_450/.
 mkdir -p /mnt/ssd4/index_450
 gcloud storage cp gs://tpadf_metadata_1/index_450_2/fourgram.data /mnt/ssd4/index_450/.
 ln -s /mnt/ssd4/index_450/fourgram.data /mnt/ssd2/index_450/.
-

@@ -25,7 +25,7 @@ class SearchResponse(BaseModel):
     """
     query: str = Field(..., description="Original search query")
     total: int = Field(..., description="Total number of results matching the query")
-    results: List[str] = Field(..., description="List of search results")
+    results: List[List[Any]] = Field(..., description="List of search results")
     page: int = Field(..., description="Current page number")
     limit: int = Field(..., description="Results per page")
     min_len: Optional[int] = Field(0, ge=0, le=50000, description="Minimum aa chain length")

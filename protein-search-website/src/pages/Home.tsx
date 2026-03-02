@@ -34,20 +34,21 @@ const Home: React.FC = () => {
       );
       return;
     }
-    setIsRankedSearch(true);
-    handleSearch();
+    handleSearch(true);
   };
+
   const handleNormalSearch = async () => {
     if (!sequenceQuery.trim()) {
       setError("Please enter a sequence to search");
       return;
     }
-    setIsRankedSearch(false);
-    handleSearch();
+    handleSearch(false);
   };
-  const handleSearch = async () => {
+
+  const handleSearch = async (doRankedSearch: boolean) => {
     setIsLoading(true);
     setError(null);
+    setIsRankedSearch(doRankedSearch); // Update state for navigation
 
     try {
       // Build API query parameters
@@ -60,7 +61,8 @@ const Home: React.FC = () => {
       apiParams.append("min_len", minLength.toString());
       apiParams.append("max_len", maxLength.toString());
       apiParams.append("search_limit", limit.toString());
-      apiParams.append("do_ranked_search", isRankedSearch.toString());
+      apiParams.append("do_ranked_search", doRankedSearch.toString()); // Use parameter
+      console.log("isRankedSearch.toString(): ", doRankedSearch.toString());
 
       // Call backend API
       const response = await fetch(
@@ -88,7 +90,7 @@ const Home: React.FC = () => {
           searchParams: {
             minLength,
             maxLength,
-            isRankedSearch,
+            isRankedSearch: doRankedSearch,
             limit,
           },
         },
@@ -162,7 +164,7 @@ const Home: React.FC = () => {
                   Metadata Search
                 </label>
                 <p className="input-description">
-                  Search by organism name or Taxonamy ID
+                  Search by organism name or Taxonomy ID
                 </p>
                 <input
                   id="metadata-search"

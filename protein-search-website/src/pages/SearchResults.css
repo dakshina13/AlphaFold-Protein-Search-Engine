@@ -262,3 +262,113 @@
   color: #c33;
   text-align: center;
 }
+
+/* ...existing code... */
+
+.result-content {
+  flex: 1;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  padding-left: 1rem;
+}
+
+.result-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 900px;
+}
+
+.result-row {
+  display: grid;
+  grid-template-columns: 100px 180px 1fr;
+  gap: 1rem;
+  align-items: baseline;
+}
+
+.result-label {
+  font-weight: 600;
+  color: #667eea;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  cursor: help;
+  transition: color 0.2s ease;
+  text-align: left;
+}
+
+.result-label:hover {
+  color: #764ba2;
+}
+
+.result-value {
+  color: #333;
+  font-size: 0.95rem;
+  text-align: left;
+  word-break: break-word;
+  line-height: 1.4;
+}
+
+.protein-id {
+  font-family: 'Courier New', monospace;
+  font-weight: 500;
+  color: #764ba2;
+}
+
+.organism-name {
+  font-style: italic;
+  color: #555;
+}
+
+.result-score {
+  font-weight: 600;
+  color: #e67e22;
+}
+
+.result-arrow {
+  color: #667eea;
+  font-size: 1.5rem;
+  font-weight: bold;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+  align-self: center;
+  margin-left: auto;
+  padding-right: 0.5rem;
+}
+
+.result-item-box:hover .result-arrow {
+  transform: translateX(4px);
+}
+
+/* Remove old column styles */
+.metadata-column,
+.value-column {
+  display: none;
+}
+
+/* ...existing code... */
+
+@media (max-width: 768px) {
+  .result-column {
+    gap: 0.5rem;
+    max-width: 100%;
+  }
+  
+  .result-row {
+    grid-template-columns: 140px 1fr;
+    gap: 0.75rem;
+  }
+  
+  .result-label {
+    font-size: 0.85rem;
+  }
+
+  .result-value {
+    font-size: 0.9rem;
+  }
+
+  .result-content {
+    padding-left: 0;
+  }
+}

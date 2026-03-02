@@ -22,9 +22,9 @@ const SearchResults: React.FC = () => {
     }
   }, [location.state]);
 
-  const handleResultClick = (resultItem: string) => {
+  const handleResultClick = (proteinName: string) => {
     navigate(
-      `/protein/${resultItem}-model_v4.cif?query=${encodeURIComponent(query)}`,
+      `/protein/${proteinName}-model_v4.cif?query=${encodeURIComponent(query)}`,
     );
   };
 
@@ -101,19 +101,72 @@ const SearchResults: React.FC = () => {
             </div>
           </div>
         </div>
-
         {results && results.results && results.results.length > 0 ? (
           <div className="results-list">
-            {results.results.map((result, index) => (
-              <div
-                key={index}
-                className="result-item-box"
-                onClick={() => handleResultClick(result)}
-              >
-                <h3 className="result-title">{result}</h3>
-                <div className="result-arrow">→</div>
-              </div>
-            ))}
+            {results.results.map((result, index) => {
+              const [_, proteinName, description, score, organism] = result;
+              return (
+                <div
+                  key={index}
+                  className="result-item-box"
+                  onClick={() => handleResultClick(proteinName)}
+                >
+                  <div className="result-content">
+                    <div className="result-column">
+                      <div className="result-row">
+                        <span></span>
+                        <span
+                          className="result-label"
+                          title="Unique identifier for the protein"
+                        >
+                          Protein ID:
+                        </span>
+                        <span className="result-value protein-id">
+                          {proteinName}
+                        </span>
+                      </div>
+                      <div className="result-row">
+                        <span></span>
+                        <span
+                          className="result-label"
+                          title="Functional description of the protein"
+                        >
+                          Protein Description:
+                        </span>
+                        <span className="result-value">{description}</span>
+                      </div>
+                      <div className="result-row">
+                        <span></span>
+                        <span
+                          className="result-label"
+                          title="Scientific name of the organism"
+                        >
+                          Organism Name:
+                        </span>
+                        <span className="result-value organism-name">
+                          {organism}
+                        </span>
+                      </div>
+                      {searchParamsState.isRankedSearch && (
+                        <div className="result-row">
+                          <span></span>
+                          <span
+                            className="result-label"
+                            title="Relevance score for ranked search"
+                          >
+                            Score:
+                          </span>
+                          <span className="result-value result-score">
+                            {score}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="result-arrow">→</div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="no-results-box">

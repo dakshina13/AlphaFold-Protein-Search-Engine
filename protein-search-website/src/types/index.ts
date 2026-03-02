@@ -4,19 +4,21 @@ export interface SearchQuery {
 
 export interface SearchResult {
   id: number;
-  title: string;
-  description?: string;
+  proteinName: string;
+  description: string;
+  score: number;
+  organism: string;
 }
 
 export interface SearchResponse {
-  results: string[];
-  total?: number;
   query: string;
-  page: 1;
-  limit: 10;
-  min_len: 0;
-  max_len: 50000;
-  search_limit: 10;
-  species: "";
-  do_ranked_search: true;
+  total: number;
+  results: Array<[number, string, string, number, string]>; // [id, proteinName, description, score, organism]
+  page: number;
+  limit: number;
+  min_len: number;
+  max_len: number;
+  search_limit: number;
+  species: string;
+  do_ranked_search: boolean;
 }
