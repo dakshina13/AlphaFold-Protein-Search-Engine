@@ -309,3 +309,72 @@
   flex-direction: row;
   justify-content: space-evenly;
 }
+/* Tooltip */
+.tooltip {
+  position: relative;
+  display: inline-block;
+  margin-left: 8px;
+}
+
+.tooltip-content {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  width: 320px;
+  padding: 10px 12px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  z-index: 50;
+
+  /* hidden by default */
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+}
+
+.tooltip-content ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.tooltip-content code {
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+/* Show on hover or keyboard focus */
+.tooltip:hover .tooltip-content,
+.tooltip:focus-within .tooltip-content {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+.mandatory {
+  color: #d32f2f; /* red */
+  font-weight: 600;
+}
+
+.tooltip-icon {
+  color: #1a73e8;              /* blue question mark */
+  font-weight: 800;            /* bold */
+  border: 3px solid currentColor; /* thicker circle */
+  border-radius: 999px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+
+  /* thicker underline (better than text-decoration for thickness) */
+  text-decoration: none;
+  border-bottom: 3px solid currentColor;
+  padding-bottom: 2px;
+
+  cursor: help;
+  user-select: none;
+}
