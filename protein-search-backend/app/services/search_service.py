@@ -6,6 +6,7 @@ from typing import List, Tuple
 from cachetools import TTLCache
 from ..code.rust_delegated_search import search as protein_search
 from ..code.constants import show_info, show_results
+from datetime import datetime
 
 
 class SearchService:
@@ -47,6 +48,7 @@ class SearchService:
         Returns:
             Tuple of (results_list, total_count)
         """
+        start_time = datetime.now()
         # Create cache key from search parameters
         cache_key = self._create_cache_key(
             query, min_len, max_len, search_limit, species, do_ranked_search)
@@ -66,8 +68,9 @@ class SearchService:
 
         # Get total count
         total = len(all_results)
-
-        return all_results, total
+        elapsed_time = datetime.now() - start_time
+        print(f"Search completed in {str(elapsed_time).split('.')[0]} (HH:MM:SS) with {total} results.")
+        return all_results, total, elapsed_time
 
     async def _execute_search(
         self,
@@ -79,9 +82,7 @@ class SearchService:
         do_ranked_search: bool = True
     ) -> List[str]:
         try:
-            results = protein_search(
-                query, min_len, max_len, species, search_limit, do_ranked_search)
-            #show_results(results)
+            results = protein_search(query, min_len, max_len, species, search_limit, do_ranked_search)
             show_info(results, limit=10)
             return results
         
