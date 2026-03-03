@@ -823,39 +823,58 @@ impl WildcardSearcher {
 // search_ranked needs the filters passed through as well
     pub fn search_ranked(&self, query: &str, limit: usize, filters: &SearchFilters) -> Result<Vec<(u64, f32)>> {
         let q = query.trim();
-        // apply the filters during the massive collection
         let matches = self.search(q, Some(1000000), filters)?; 
         if matches.is_empty() { return Ok(Vec::new()); }
-        let mut flattened = Vec::new();
-        if q.contains('&') || q.contains('|') || q.contains('~') || q.contains('(') {
-            let tokens = Self::tokenize(q);
-            let mut pos = 0;
-            let expr = Self::parse_expr(&tokens, &mut pos)?;
-            Self::get_expr_segments(&expr, &mut flattened);
-        } else {
-            let (s, _, _, _, _) = Self::parse_to_segments(q);
-            for choices in s { flattened.extend(choices); }
+
+        // Extract literal segments from the query string for biological scoring
+        let mut segments = Vec::new();
+        let mut current = String::new();
+        for c in q.to_ascii_uppercase().chars() {
+            if "ACDEFGHIKLMNPQRSTVWY".contains(c) {
+                current.push(c);
+            } else if !current.is_empty() {
+                let mut j = 0;
+                while j < current.len() {
+                    let len = (current.len() - j).min(4);
+                    segments.push(current[j..j + len].to_string());
+                    j += len;
+                }
+                current.clear();
+            }
         }
-        if flattened.is_empty() { return Ok(matches.into_iter().map(|id| (id, 1.0)).collect()); }
+        if !current.is_empty() {
+            let mut j = 0;
+            while j < current.len() {
+                let len = (current.len() - j).min(4);
+                segments.push(current[j..j + len].to_string());
+                j += len;
+            }
+        }
+
+        // println!("Ranking query segments: {:?}", segments);
+        if segments.is_empty() { return Ok(matches.into_iter().map(|id| (id, 1.0)).collect()); }
+
         let num_docs = self.seq_offsets.as_ref().map(|m| m.len() / 8 - 1).unwrap_or(215_000_000);
-        let mut idfs = Vec::with_capacity(flattened.len());
-        for s in &flattened {
-            let c = match s.len() {
-                1 => self.s1.get_term_count(s.as_bytes()[0..1].try_into().unwrap()),
-                2 => self.s2.get_term_count(s.as_bytes()[0..2].try_into().unwrap()),
-                3 => self.s3.get_term_count(s.as_bytes()[0..3].try_into().unwrap()),
-                _ => self.s4.get_term_count(s.as_bytes()[0..4].try_into().unwrap()),
+        let mut idfs = Vec::with_capacity(segments.len());
+        for s in &segments {
+            let info = match s.len() {
+                1 => self.s1.get_term_info(s.as_bytes()[0..1].try_into().unwrap()),
+                2 => self.s2.get_term_info(s.as_bytes()[0..2].try_into().unwrap()),
+                3 => self.s3.get_term_info(s.as_bytes()[0..3].try_into().unwrap()),
+                _ => self.s4.get_term_info(s.as_bytes()[0..4].try_into().unwrap()),
             };
-            idfs.push((num_docs as f32 / (c as f32 + 1.0)).ln());
+            let count = info.map(|i| i.2).unwrap_or(0) as usize;
+            idfs.push((num_docs as f32 / (count as f32 + 1.0)).ln());
         }
+
         let mut res: Vec<_> = matches.into_par_iter().map(|id| {
             let mut score = 0.0;
             if let (Some(ref s_data), Some(ref s_off)) = (self.seq_data.as_ref(), self.seq_offsets.as_ref()) {
                 let start = u64::from_le_bytes(s_off[id as usize * 8..id as usize * 8 + 8].try_into().unwrap()) as usize;
                 let end = u64::from_le_bytes(s_off[(id as usize + 1) * 8..(id as usize + 1) * 8 + 8].try_into().unwrap()) as usize;
                 let seq = &s_data[start..end];
-                for i in 0..flattened.len() {
-                    let term_bytes = flattened[i].as_bytes();
+                for i in 0..segments.len() {
+                    let term_bytes = segments[i].as_bytes();
                     let mut count = 0;
                     if !seq.is_empty() && !term_bytes.is_empty() {
                         let mut pos = 0;
@@ -879,19 +898,6 @@ impl WildcardSearcher {
         }).collect();
         res.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
         res.truncate(limit); Ok(res)
-    }
-
-    fn get_expr_segments(expr: &BooleanExpr, segments: &mut Vec<String>) {
-        match expr {
-            BooleanExpr::Pattern(p) => {
-                let (s, _, _, _, _) = Self::parse_to_segments(p);
-                for choices in s { segments.extend(choices); }
-            }
-            BooleanExpr::And(l, r) | BooleanExpr::Or(l, r) | BooleanExpr::AndNot(l, r) => {
-                Self::get_expr_segments(l, segments);
-                Self::get_expr_segments(r, segments);
-            }
-        }
     }
 }
 
