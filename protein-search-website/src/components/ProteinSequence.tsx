@@ -26,17 +26,17 @@ const ProteinSequence: React.FC<ProteinSequence> = ({
       .filter((term) => term.length > 0);
 
     searchTerms.forEach((term) => {
+      // Convert wildcard pattern to regex
       const startsWithCaret = term.startsWith("^");
       const endsWithDollar = term.endsWith("$");
 
-      // Extract the actual search pattern (remove anchors)
       let pattern = term;
       if (startsWithCaret) pattern = pattern.substring(1);
       if (endsWithDollar) pattern = pattern.slice(0, -1);
 
       // Split pattern by periods to get segments
       const segments = pattern
-        .split(".")
+        .split(/[.*]+/)
         .filter((segment) => segment.length > 0)
         .map((segment) => segment.replace(/[^A-Za-z]/g, "").toUpperCase())
         .filter((segment) => segment.length > 0);

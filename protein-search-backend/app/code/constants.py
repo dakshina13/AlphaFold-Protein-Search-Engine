@@ -10,8 +10,10 @@ METADATA_COLUMNS: dict = {
     "uniprotSequence": 5,
 }
 
-INDEX_PATH = f"data/index_{METADATA_FILE_COUNT}"
-MAPS_PATH = f"data/maps_{METADATA_FILE_COUNT}"
+# INDEX_PATH = f"data/index_{METADATA_FILE_COUNT}"
+# MAPS_PATH = f"data/maps_{METADATA_FILE_COUNT}"
+INDEX_PATH = "/mnt/ssd2/index_450"
+MAPS_PATH = "/mnt/ssd1/maps_450"
 MAX_PROTEINS: int = 214683829
 YELLOW = "\033[93m"
 RESET = "\033[0m"

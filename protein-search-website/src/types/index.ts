@@ -13,7 +13,7 @@ export interface SearchResult {
 export interface SearchResponse {
   query: string;
   total: number;
-  results: Array<[number, string, string, number, string]>; // [id, proteinName, description, score, organism]
+  results: Array<ResultItem>;
   page: number;
   limit: number;
   min_len: number;
@@ -21,4 +21,15 @@ export interface SearchResponse {
   search_limit: number;
   species: string;
   do_ranked_search: boolean;
+  search_time: string;
+}
+
+export interface ResultItem {
+  rank: number;
+  prot_id: number;
+  prot_name: string;
+  prot_desc: string;
+  taxid: number;
+  species: string;
+  score: number;
 }

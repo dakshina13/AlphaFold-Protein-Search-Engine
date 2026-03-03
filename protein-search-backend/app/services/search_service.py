@@ -3,6 +3,7 @@ Search service - Business logic for search operations using mock data.
 """
 
 from typing import List, Tuple
+import traceback
 from cachetools import TTLCache
 from ..code.rust_delegated_search import search as protein_search
 from ..code.constants import show_info, show_results
@@ -87,5 +88,6 @@ class SearchService:
             return results
         
         except Exception as e:
+            traceback.print_exc()
             print(f"Error during protein search: {e}")
             return []

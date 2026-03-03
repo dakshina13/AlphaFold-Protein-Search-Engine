@@ -15,6 +15,24 @@ const SearchResults: React.FC = () => {
     location.state?.metadata || searchParams.get("metadata") || "";
   const searchParamsState = location.state?.searchParams || {};
 
+  const formatSearchTime = (timeString: string): string => {
+    // Parse format "0:00:02.761130"
+    const parts = timeString.split(":");
+    if (parts.length !== 3) return timeString;
+
+    const hours = parseInt(parts[0]);
+    const minutes = parseInt(parts[1]);
+    const seconds = parseFloat(parts[2]);
+
+    if (hours > 0) {
+      return `${hours}h ${minutes}m ${seconds.toFixed(2)}s`;
+    } else if (minutes > 0) {
+      return `${minutes}m ${seconds.toFixed(2)}s`;
+    } else {
+      return `${seconds.toFixed(2)}s`;
+    }
+  };
+
   // Update results when location state changes
   useEffect(() => {
     if (location.state?.results) {
@@ -55,6 +73,15 @@ const SearchResults: React.FC = () => {
                 Amino acid sequence or pattern searched
               </p>
               <code className="summary-value-code">{query}</code>
+            </div>
+          )}
+          {results?.search_time && (
+            <div className="summary-section">
+              <label className="summary-label">Search Time</label>
+              <p className="summary-description">
+                Time taken to execute the search query
+              </p>
+              <div className="summary-value">{formatSearchTime(results.search_time)}</div>
             </div>
           )}
 
@@ -100,16 +127,17 @@ const SearchResults: React.FC = () => {
               {searchParamsState.limit || 10} results
             </div>
           </div>
+          
         </div>
         {results && results.results && results.results.length > 0 ? (
           <div className="results-list">
             {results.results.map((result, index) => {
-              const [_, proteinName, description, score, organism] = result;
+              const { prot_name, prot_desc, species, score } = result;
               return (
                 <div
                   key={index}
                   className="result-item-box"
-                  onClick={() => handleResultClick(proteinName)}
+                  onClick={() => handleResultClick(prot_name)}
                 >
                   <div className="result-content">
                     <div className="result-column">
@@ -121,8 +149,8 @@ const SearchResults: React.FC = () => {
                         >
                           Protein ID:
                         </span>
-                        <span className="result-value protein-id">
-                          {proteinName}
+                        <span className="result-value result-protein-id ">
+                          {prot_name}
                         </span>
                       </div>
                       <div className="result-row">
@@ -133,7 +161,7 @@ const SearchResults: React.FC = () => {
                         >
                           Protein Description:
                         </span>
-                        <span className="result-value">{description}</span>
+                        <span className="result-value">{prot_desc}</span>
                       </div>
                       <div className="result-row">
                         <span></span>
@@ -144,7 +172,7 @@ const SearchResults: React.FC = () => {
                           Organism Name:
                         </span>
                         <span className="result-value organism-name">
-                          {organism}
+                          {species}
                         </span>
                       </div>
                       {searchParamsState.isRankedSearch && (
@@ -157,7 +185,7 @@ const SearchResults: React.FC = () => {
                             Score:
                           </span>
                           <span className="result-value result-score">
-                            {score}
+                            {score.toPrecision(4)}
                           </span>
                         </div>
                       )}
