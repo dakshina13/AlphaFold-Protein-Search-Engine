@@ -70,11 +70,11 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
             temp.sort(key=lambda x: x[0])
 
         result = [x[0] for x in temp]
-        # ranks = [x[1] for x in temp]
+        ranks = [x[1] for x in temp]
 
     else:
         result = boolean_query(query, extra_limit, min_id, max_id, min_len, max_len)
-        # ranks = None
+        ranks = [1.0 for _ in result]
 
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] Query returned {len(result)} results in {YELLOW}{str(now - start_time)}{RESET}.")
@@ -84,7 +84,8 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     
     #show_results(result)
     
-    return get_protein_info_from_ids(result[:limit], taxid_file_data)
+    info = get_protein_info_from_ids(result[:limit], taxid_file_data, ranks)
+    return info
 
 
 def clean_query(query: str) -> str:

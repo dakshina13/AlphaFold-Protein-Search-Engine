@@ -194,7 +194,7 @@ def map_taxids(bucket_name: str, num_files: int = METADATA_FILE_COUNT, output_di
             f.write(f"{name},{taxid}\n")
 
 
-def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: int = 550, fname: str = "protein_offsets.bin") -> list:
+def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: int = 550, fname: str = "protein_offsets.bin", scores: list = None) -> list:
     """Fetches protein information (name, description, taxid, species) for a list of protein IDs.
 
     Args:
@@ -260,7 +260,16 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
         #print(f"Current block ({current_block}: {len(current_block_data)}): [{current_block * block}, {current_block * block + len(current_block_data)}]")
         #print(f"Current id {prot_id} = {current_block * block} + {prot_id - current_block * block}")
         try:
-            results.append((rank, [prot_id] + current_block_data[prot_id - current_block * block] + [int(taxid), species_name]))
+            current_block_info = current_block_data[prot_id - current_block * block]
+            results.append((rank, {
+                #(rank, [prot_id] + current_block_data[prot_id - current_block * block] + [int(taxid), species_name])
+                'score': 1.0,
+                'prot_id': prot_id,
+                'prot_name': current_block_info[0],
+                'prot_desc': current_block_info[1],
+                'taxid': int(taxid),
+                'species': species_name
+            }))
         except IndexError:
             print(f"{YELLOW}WARNING:{RESET} Attempt to read info for non-registered protein #{prot_id}. Continuing with previous proteins.")
             break
@@ -268,10 +277,15 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
     
     # resort by rank
     results.sort(key=lambda x: x[0])
+    results = [x[1] for x in results]
 
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched information in {YELLOW}{str(now - start_time)}{RESET}.")
-    return [x[1] for x in results]
+    if scores:
+        for i in range(len(scores)):
+            results[i]['score'] = scores[i]
+
+    return results
 
 
 def fetch_protein_offsets(block: int = 550, fname: str = "protein_offsets.bin") -> list:
