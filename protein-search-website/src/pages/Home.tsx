@@ -124,8 +124,31 @@ const Home: React.FC = () => {
                 Sequence Search *
               </label>
               <p className="input-description">
-                Enter amino acid sequence or pattern to search within protein
-                sequences (Mandatory Field)
+                Enter amino acid sequence or pattern to search within protein sequences{" "}
+                  <span className="mandatory">(Mandatory Field)</span>
+                <span className="tooltip">
+                  <span className="tooltip-icon" aria-label="Wildcard syntax help" tabIndex={0}>
+                    ?
+                  </span>
+                  <span className="tooltip-content" role="tooltip">
+                    <strong>Wildcard / query language</strong>
+                    <ul>
+                      <li>20 amino acid letters.</li>
+                      <li>
+                        Wildcards: <code>.</code> (single amino acid) and <code>*</code> (zero or
+                        more amino acids)
+                      </li>
+                      <li>
+                        Boolean operators: <code>&amp;</code> (AND), <code>|</code> (OR),{" "}
+                        <code>~</code> (NOT AND)
+                      </li>
+                      <li>
+                        Anchors: <code>^</code> (START) and <code>$</code> (END)
+                      </li>
+                      <li>Parentheses for grouping.</li>
+                    </ul>
+                  </span>
+                </span>
               </p>
               <textarea
                 id="sequence-search"
