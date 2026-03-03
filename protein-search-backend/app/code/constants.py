@@ -67,6 +67,6 @@ def show_info(results: list, limit: int = 10, query: str = None) -> None:
         taxid = row["taxid"]
         species = row["species"]
         prot_id = row["prot_id"]
-        score = row["score"]
+        score = row.get("score", "N/A")  # Default score to "N/A" if not present
         rank = row["rank"]
-        print(f"#{rank:<3} [{score:.2f}] #%09d [{YELLOW}{name}{RESET}] {description} from {YELLOW}{species}{RESET} (#{taxid})."%prot_id)
+        print(f"#{rank:<3} %s #%09d [{YELLOW}{name}{RESET}] {description} from {YELLOW}{species}{RESET} (#{taxid})."%(f"[{score:.2f}] " if score != "N/A" else "[N/A]", prot_id))
