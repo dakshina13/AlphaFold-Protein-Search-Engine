@@ -1,6 +1,6 @@
 from datetime import datetime
 
-METADATA_FILE_COUNT: int = 450
+METADATA_FILE_COUNT: int = 1
 METADATA_COLUMNS: dict = {
     "taxId": 0,
     "organismScientificName": 1,
@@ -12,10 +12,6 @@ METADATA_COLUMNS: dict = {
 
 INDEX_PATH = f"data/index_{METADATA_FILE_COUNT}"
 MAPS_PATH = f"data/maps_{METADATA_FILE_COUNT}"
-# LENGTH_BIN_PATH = f"data/maps_{METADATA_FILE_COUNT}/lengths_{METADATA_FILE_COUNT}.bin"
-# INDEX_PATH = "/mnt/ssd2/index_450"
-# MAPS_PATH = "/mnt/ssd1/maps_450"
-# LENGTH_BIN_PATH = "/mnt/ssd1/maps_450/lengths_450.bin"
 MAX_PROTEINS: int = 214683829
 YELLOW = "\033[93m"
 RESET = "\033[0m"
@@ -66,5 +62,11 @@ def show_results(results: list, max_results: int = 10) -> None:
 def show_info(results: list, limit: int = 10, query: str = None) -> None:
     print(f"Showing {YELLOW}{min(limit, len(results))}{RESET} of {YELLOW}{len(results)}{RESET} results%s:"%(f" from query \"{YELLOW}{query}{RESET}\"" if query else ""))
     for row in results[:limit]:
-        prot_id, name, description, taxid, species = row
-        print(f"#%09d [{YELLOW}{name}{RESET}] {description} from {YELLOW}{species}{RESET} (#{taxid})."%prot_id)
+        name = row["prot_name"]
+        description = row["prot_desc"]
+        taxid = row["taxid"]
+        species = row["species"]
+        prot_id = row["prot_id"]
+        score = row["score"]
+        rank = row["rank"]
+        print(f"#{rank:<3} [{score:.2f}] #%09d [{YELLOW}{name}{RESET}] {description} from {YELLOW}{species}{RESET} (#{taxid})."%prot_id)

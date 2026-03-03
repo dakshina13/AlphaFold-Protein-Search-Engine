@@ -244,12 +244,15 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
             last_prot_id = int(last_prot_id)
 
         # seek correct block while adding offsets
-        while prot_id > (current_block + 1) * block - 1:
-            current_block += 1
-            current_block_offset += current_block_len
-            current_block_len = offsets[current_block + 1]
-            current_block_data = None
-
+        try:
+            while prot_id > (current_block + 1) * block - 1:
+                current_block += 1
+                current_block_offset += current_block_len
+                current_block_len = offsets[current_block + 1]
+                current_block_data = None
+        except IndexError:
+            print(f"{YELLOW}WARNING:{RESET} Attempt to read info for non-registered protein #{prot_id}. Continuing with previous proteins.")
+            break
             #print(f"Current block ({current_block}: ???): [{current_block * block}, {current_block * block + block}?]")
 
         if not current_block_data:
@@ -263,6 +266,7 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
             current_block_info = current_block_data[prot_id - current_block * block]
             results.append((rank, {
                 #(rank, [prot_id] + current_block_data[prot_id - current_block * block] + [int(taxid), species_name])
+                'rank': rank,
                 'score': 1.0,
                 'prot_id': prot_id,
                 'prot_name': current_block_info[0],

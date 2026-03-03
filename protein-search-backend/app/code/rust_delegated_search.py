@@ -3,7 +3,7 @@ import os, re, time
 from os import path
 from datetime import datetime
 from ..code.filtering import get_species_bounds, get_taxid_bounds
-from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, show_results, YELLOW, RESET
+from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, show_results, YELLOW, RESET, show_info
 from ..code.maps import get_protein_info_from_ids
 
 NAME_TO_TAXID_FILE = path.join(MAPS_PATH, "map_name_to_taxid.csv")
@@ -30,6 +30,8 @@ def check_index(root: str) -> bool:
         print(f"Error: Missing {len(missing_files)} files:")
         for fname in missing_files:
             print(f" • {fname}")
+        
+        exit(1)
         return False
 
 
@@ -65,27 +67,20 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
     if do_ranked_search:
         temp = rank_query(query, extra_limit, min_id, max_id, min_len, max_len)
-        if len(filter_str) > 0:
-            # reorder by prot_id for species filtering
-            temp.sort(key=lambda x: x[0])
-
         result = [x[0] for x in temp]
-        ranks = [x[1] for x in temp]
+        scores = [x[1] for x in temp]
 
     else:
         result = boolean_query(query, extra_limit, min_id, max_id, min_len, max_len)
-        ranks = [1.0 for _ in result]
+        scores = [1.0 for _ in result]
 
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] Query returned {len(result)} results in {YELLOW}{str(now - start_time)}{RESET}.")
     
     total_time = datetime.now() - start_time
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{total_time}{RESET} and yielded {len(result)} results.")
-    
-    #show_results(result)
-    
-    info = get_protein_info_from_ids(result[:limit], taxid_file_data, ranks)
-    return info
+
+    return get_protein_info_from_ids(result[:limit], taxid_file_data, scores=scores)
 
 
 def clean_query(query: str) -> str:
