@@ -170,13 +170,7 @@ const ProteinStructure: React.FC = () => {
     );
   }
 
-  const { metadata, atoms, secondary_structures, quality_scores } = proteinData;
-
-  // Calculate average quality score
-  const avgQuality = quality_scores
-    ? Object.values(quality_scores).reduce((a, b) => a + b, 0) /
-      Object.values(quality_scores).length
-    : metadata.model_confidence;
+  const { metadata, atoms, secondary_structures } = proteinData;
 
   return (
     <div className="protein-structure-page">
@@ -236,29 +230,6 @@ const ProteinStructure: React.FC = () => {
               <span className="metadata-label">Method:</span>
               <span className="metadata-value">{metadata.method}</span>
             </div>
-
-            {avgQuality && (
-              <div className="metadata-item">
-                <span className="metadata-label">Model Confidence:</span>
-                <span className="metadata-value confidence-score">
-                  {avgQuality.toFixed(2)}%
-                  <div className="confidence-bar">
-                    <div
-                      className="confidence-fill"
-                      style={{
-                        width: `${avgQuality}%`,
-                        backgroundColor:
-                          avgQuality > 90
-                            ? "#4caf50"
-                            : avgQuality > 70
-                              ? "#ff9800"
-                              : "#f44336",
-                      }}
-                    />
-                  </div>
-                </span>
-              </div>
-            )}
 
             {secondary_structures.length > 0 && (
               <div className="metadata-item">

@@ -27,9 +27,9 @@ const Home: React.FC = () => {
 
     // Count only alphabetic characters
     const alphabeticCount = sequenceQuery.replace(/[^a-zA-Z]/g, "").length;
-    if (alphabeticCount < 10) {
+    if (alphabeticCount < 5) {
       setError(
-        "Ranked search requires at least 10 alphabetic characters in the sequence",
+        "Ranked search requires at least 5 alphabetic characters in the sequence",
       );
       return;
     }
@@ -124,28 +124,43 @@ const Home: React.FC = () => {
                 Sequence Search *
               </label>
               <p className="input-description">
-                Enter amino acid sequence or pattern to search within protein sequences{" "}
-                  <span className="mandatory">(Mandatory Field)</span>
+                Enter amino acid sequence or pattern to search within protein
+                sequences <span className="mandatory">(Mandatory Field)</span>
                 <span className="tooltip">
-                  <span className="tooltip-icon" aria-label="Wildcard syntax help" tabIndex={0}>
+                  <span
+                    className="tooltip-icon"
+                    aria-label="Wildcard syntax help"
+                    tabIndex={0}
+                  >
                     ?
                   </span>
                   <span className="tooltip-content" role="tooltip">
                     <strong>Wildcard / query language</strong>
-                    <ul>
-                      <li>20 amino acid letters.</li>
+                    <ul className="hint-list">
+                      <li>20 amino acid case insensitive letters.</li>
+                      <li><b><code>ACDEFGHIKLMNPQRSTVWY</code></b></li>
                       <li>
-                        Wildcards: <code>.</code> (single amino acid) and <code>*</code> (zero or
-                        more amino acids)
+                        Wildcard: <b><code>.</code></b> (single amino acid)
                       </li>
                       <li>
-                        Boolean operators: <code>&amp;</code> (AND), <code>|</code> (OR),{" "}
-                        <code>~</code> (NOT AND)
+                        Wildcard: <b><code>*</code></b> (zero or more amino acids)
                       </li>
                       <li>
-                        Anchors: <code>^</code> (START) and <code>$</code> (END)
+                        Boolean operator: <b><code>&amp;</code></b> (AND)
                       </li>
-                      <li>Parentheses for grouping.</li>
+                      <li>
+                        Boolean operator: <b><code>|</code></b> (OR)
+                      </li>
+                      <li>
+                        Boolean operator: <b><code>~</code></b> (NOT AND)
+                      </li>
+                      <li>
+                        Anchors: <b><code>^</code></b> (START)
+                      </li>
+                      <li>
+                        Anchors: <b><code>$</code></b> (END)
+                      </li>
+                      <li>Parentheses <b><code>()</code></b> for grouping.</li>
                     </ul>
                   </span>
                 </span>

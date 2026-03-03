@@ -378,3 +378,7 @@
   cursor: help;
   user-select: none;
 }
+
+.hint-list{
+  list-style: none;
+}
