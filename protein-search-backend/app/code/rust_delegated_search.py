@@ -67,12 +67,12 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     print(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
     if do_ranked_search:
         temp = rank_query(query, extra_limit, min_id, max_id, min_len, max_len)
-        result = [x[0] for x in temp]
-        scores = [x[1] for x in temp]
+        result = [x[0] for x in temp][:limit]
+        scores = [x[1] for x in temp][:limit]
 
     else:
-        result = boolean_query(query, extra_limit, min_id, max_id, min_len, max_len)
-        scores = [1.0 for _ in result]
+        result = boolean_query(query, extra_limit, min_id, max_id, min_len, max_len)[:limit]
+        scores = None
 
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] Query returned {len(result)} results in {YELLOW}{str(now - start_time)}{RESET}.")
@@ -80,7 +80,7 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     total_time = datetime.now() - start_time
     print(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{total_time}{RESET} and yielded {len(result)} results.")
 
-    return get_protein_info_from_ids(result[:limit], taxid_file_data, scores=scores)
+    return get_protein_info_from_ids(result, taxid_file_data, scores=scores)
 
 
 def clean_query(query: str) -> str:

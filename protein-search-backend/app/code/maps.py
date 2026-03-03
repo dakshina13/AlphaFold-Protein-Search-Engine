@@ -267,7 +267,6 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
             results.append((rank, {
                 #(rank, [prot_id] + current_block_data[prot_id - current_block * block] + [int(taxid), species_name])
                 'rank': rank,
-                'score': 1.0,
                 'prot_id': prot_id,
                 'prot_name': current_block_info[0],
                 'prot_desc': current_block_info[1],
@@ -286,7 +285,7 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
     now = datetime.now()
     print(f"[{now.strftime('%H:%M:%S.%f')}] Fetched information in {YELLOW}{str(now - start_time)}{RESET}.")
     if scores:
-        for i in range(len(scores)):
+        for i in range(len(results)):
             results[i]['score'] = scores[i]
 
     return results
