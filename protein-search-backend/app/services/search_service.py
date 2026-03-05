@@ -6,7 +6,7 @@ from typing import List, Tuple
 import traceback
 from cachetools import TTLCache
 from ..code.rust_delegated_search import search as protein_search
-from ..code.constants import show_info, show_results
+from ..code.constants import show_info
 from datetime import datetime
 
 

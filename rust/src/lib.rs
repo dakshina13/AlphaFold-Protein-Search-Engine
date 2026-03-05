@@ -4,7 +4,6 @@ use pyo3::prelude::*;
 //use std::fmt::Error;
 
 pub mod engine;
-// pub mod len_filter; // Deprecated: Length filtering is now handled internally by the engine
 use engine::{WildcardSearcher, SearchFilters};
 
 fn to_pyerr(e: anyhow::Error) -> PyErr {

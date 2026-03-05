@@ -5,9 +5,9 @@ from datetime import datetime
 import concurrent.futures
 import os
 try:
-    from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta, INDEX_PATH, YELLOW, RESET
+    from ..code.constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_eta, INDEX_PATH, YELLOW, RESET
 except:
-    from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_elapsed, calculate_eta, INDEX_PATH, YELLOW, RESET
+    from constants import METADATA_FILE_COUNT, MAPS_PATH, METADATA_FILE_COUNT, print_progress_bar, calculate_eta, INDEX_PATH, YELLOW, RESET
 
 
 # Translation functions
@@ -351,6 +351,7 @@ def fetch_protein_offsets(block: int = 550, fname: str = "protein_offsets.bin") 
 
     return offsets
 
+
 def fetch_species_tsv(taxid_file_data: bytes | str, fname: str = 'species.tsv') -> list:
     """Loads species names and TaxIDs from species.tsv file or creates it from the taxid mapping file if it doesn't exist.
 
@@ -505,17 +506,21 @@ def find_row_in_sorted_csv(file_path: str, target: str) -> str | None:
 
 
 if __name__ == "__main__":
-    import random as rd
-    from constants import MAX_PROTEINS, show_info
-    test_results = [rd.randrange(0, MAX_PROTEINS) for _ in range(1000)]
-    taxid_file_data: bytes
-    with open(path.join(MAPS_PATH, "map_taxid.bin"), "rb") as fs:
-        taxid_file_data = fs.read()
+    def test():
+        import random as rd
+        from constants import MAX_PROTEINS, show_info
+        test_results = [rd.randrange(0, MAX_PROTEINS) for _ in range(1000)]
+        taxid_file_data: bytes
+        with open(path.join(MAPS_PATH, "map_taxid.bin"), "rb") as fs:
+            taxid_file_data = fs.read()
 
-        test_info = get_protein_info_from_ids(test_results, taxid_file_data)
-        show_info(test_info, 10)
-    
-    exit(0)
+            test_info = get_protein_info_from_ids(test_results, taxid_file_data)
+            show_info(test_info, 10)
+        
+        exit(0)
+
+    # test()
+
     clear = False
     while not clear:
         bucket_name = input("Enter google bucket name (blank for \"tpadf_metadata_1\"): ")

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-METADATA_FILE_COUNT: int = 450
+METADATA_FILE_COUNT: int = 1
 METADATA_COLUMNS: dict = {
     "taxId": 0,
     "organismScientificName": 1,
@@ -37,11 +37,6 @@ def print_progress_bar(iteration, total, prefix='', suffix='', decimals=1, lengt
     # Print New Line on Complete
     if iteration == total:
         print()
-
-
-def calculate_elapsed(start_time: datetime) -> str:
-    elapsed_time = datetime.now() - start_time
-    return str(elapsed_time).split('.')[0]  # Return ETA as HH:MM:SS format, ignoring microseconds
 
 
 def calculate_eta(start_time: datetime, current_progress: int, total_progress: int) -> str:

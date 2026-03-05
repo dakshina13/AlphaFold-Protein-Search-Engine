@@ -13,6 +13,7 @@ def get_taxid_bounds(taxid: int, taxid_file_data: bytes) -> tuple[int, int]:
     first_line, _, last_line, _ = taxid_info
     return (first_line, last_line)
 
+
 def get_species_bounds(species_name: str, name_to_taxid_file: str, taxid_file_data: bytes) -> tuple[int, int]:
     """
     Maps a species name to a TaxID and returns the (first_line, last_line) doc_id bounds.

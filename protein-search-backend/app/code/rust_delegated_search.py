@@ -3,7 +3,7 @@ import os, re, time
 from os import path
 from datetime import datetime
 from ..code.filtering import get_species_bounds, get_taxid_bounds
-from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, show_results, YELLOW, RESET, show_info
+from ..code.constants import MAPS_PATH, INDEX_PATH, MAX_PROTEINS, show_results, YELLOW, RESET
 from ..code.maps import get_protein_info_from_ids
 
 NAME_TO_TAXID_FILE = path.join(MAPS_PATH, "map_name_to_taxid.csv")
