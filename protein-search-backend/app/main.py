@@ -7,6 +7,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.routers import search
 from app.routers import protein  # Add this import
+import logging
+logging.basicConfig(
+    level=logging.INFO,
+    filename="/var/log/myapp/app.log",
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('server.log'),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -65,8 +76,8 @@ async def startup_event():
     """
     Execute on application startup.
     """
-    print(f"🚀 {settings.app_name} is starting up...")
-    print(f"📖 API Documentation: http://localhost:8000/docs")
+    logger.info(f"{settings.app_name} is starting up...")
+    logger.info(f"API Documentation: http://localhost:8000/docs")
 
 
 @app.on_event("shutdown")
@@ -74,4 +85,4 @@ async def shutdown_event():
     """
     Execute on application shutdown.
     """
-    print(f"👋 {settings.app_name} is shutting down...")
+    logger.info(f"{settings.app_name} is shutting down...")

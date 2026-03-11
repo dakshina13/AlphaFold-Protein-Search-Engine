@@ -6,6 +6,8 @@ from fastapi import APIRouter, Query, HTTPException, status
 from app.models.protein import ProteinStructureResponse
 from app.services.protein_service import ProteinService
 from fastapi import Response
+import logging
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/v1/protein",
@@ -45,9 +47,9 @@ async def get_protein_data(protein_filename: str = Query(..., description="Prote
 
         return protein_data
 
-    except HTTPException:
-        raise
     except Exception as e:
+        logger.exception(
+            f"Search fetch protein data for file_name :'{protein_filename}'")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to extract protein data: {str(e)}"
@@ -56,7 +58,8 @@ async def get_protein_data(protein_filename: str = Query(..., description="Prote
 
 @router.get("/raw")
 async def get_raw_protein(
-    protein_filename: str = Query(..., description="Protein filename to retrieve")
+    protein_filename: str = Query(...,
+                                  description="Protein filename to retrieve")
 ):
     """
     Get raw CIF file content from Google Cloud Storage.
@@ -67,6 +70,14 @@ async def get_raw_protein(
     Returns:
         Raw CIF file content as plain text
     """
-    service = get_protein_service()
-    raw_content = await service.get_raw_protein_file(protein_filename)
-    return Response(content=raw_content, media_type="text/plain")
+    try:
+        service = get_protein_service()
+        raw_content = await service.get_raw_protein_file(protein_filename)
+        return Response(content=raw_content, media_type="text/plain")
+    except Exception as e:
+        logger.exception(
+            f"Search fetch protein raw protein file :'{protein_filename}'")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to extract protein data: {str(e)}"
+        )

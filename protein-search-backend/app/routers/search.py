@@ -7,7 +7,8 @@ from app.models.search import SearchResponse, SuggestionsResponse
 from app.services.search_service import SearchService
 from app.utils.preprocessing import preprocess_query
 from typing import Optional
-import traceback
+import logging
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/v1/search",
@@ -81,11 +82,13 @@ async def search(
     ```
     """
     try:
+        logger.info(f"Received search request for Query : {q}")
         service = get_search_service()
 
         # Execute search
         results, total, elapsed_time = await service.search(q, min_len, max_len, search_limit, species, do_ranked_search)
 
+        logger.info(f"Search completed: {total} results in {elapsed_time}")
         return SearchResponse(
             query=q,  # Return original query to user
             total=total,
@@ -103,7 +106,7 @@ async def search(
     except HTTPException:
         raise
     except Exception as e:
-        traceback.print_exc()
+        logger.exception(f"Search failed for query '{q}'")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Search failed: {str(e)}"

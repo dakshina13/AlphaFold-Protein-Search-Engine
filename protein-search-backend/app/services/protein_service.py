@@ -9,7 +9,8 @@ import os
 from typing import List
 from app.utils.cif_parser import CIFParser
 from app.models.protein import ProteinStructureResponse, ProteinMetadata, SecondaryStructure, Atom
-
+import logging
+logger = logging.getLogger(__name__)
 
 class ProteinService:
     """Service for handling protein structure data from GCS."""
@@ -51,7 +52,7 @@ class ProteinService:
                     status_code=404,
                     detail=f"Protein structure not found for ID: {protein_file_name}"
                 )
-            # print(blob.exists())
+            # logger.info(blob.exists())
             
             # Download the CIF file content
             cif_content = blob.download_as_text()
@@ -72,7 +73,7 @@ class ProteinService:
                 for ss_data in parsed_data['secondary_structures']
             ]
             
-            print(f"Number of atoms parsed: {len(parsed_data['atoms'])}")
+            logger.info(f"Number of atoms parsed: {len(parsed_data['atoms'])}")
             pdb_data = atoms_to_pdb(atoms)
 
             # Build response

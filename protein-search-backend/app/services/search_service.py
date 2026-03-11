@@ -3,7 +3,8 @@ Search service - Business logic for search operations using mock data.
 """
 
 from typing import List, Tuple
-import traceback
+import logging
+logger = logging.getLogger(__name__)
 from cachetools import TTLCache
 from ..code.rust_delegated_search import search as protein_search
 from ..code.constants import show_info
@@ -56,21 +57,21 @@ class SearchService:
 
         # Check if results are in cache
         if cache_key in self._cache:
-            print(f"[CACHE HIT] Serving results from cache for query: {query}")
+            logger.info(f"[CACHE HIT] Serving results from cache for query: {query}")
             all_results = self._cache[cache_key]
         else:
-            print(f"[CACHE MISS] Executing search for query: {query}")
+            logger.info(f"[CACHE MISS] Executing search for query: {query}")
             # Execute search query
             all_results = await self._execute_search(query, min_len, max_len, search_limit, species, do_ranked_search)
             # Store in cache
             self._cache[cache_key] = all_results
-            print(
+            logger.info(
                 f"[CACHE SET] Cached results for query: {query} (TTL: 5 minutes)")
 
         # Get total count
         total = len(all_results)
         elapsed_time = datetime.now() - start_time
-        print(f"Search completed in {str(elapsed_time).split('.')[0]} (HH:MM:SS) with {total} results.")
+        logger.info(f"Search completed in {str(elapsed_time).split('.')[0]} (HH:MM:SS) with {total} results.")
         return all_results, total, elapsed_time
 
     async def _execute_search(
@@ -88,6 +89,5 @@ class SearchService:
             return results
         
         except Exception as e:
-            traceback.print_exc()
-            print(f"Error during protein search: {e}")
-            return []
+            logger.exception(f"Protein search failed for query '{query}'")
+            raise

@@ -5,6 +5,8 @@ Extracts metadata, secondary structure, and atom information from AlphaFold CIF 
 
 from typing import Dict, List, Optional, Tuple
 import re
+import logging
+logger = logging.getLogger(__name__)
 
 
 class CIFParser:
@@ -149,7 +151,7 @@ class CIFParser:
                     value = parts[1].strip()
                     if value and value != '?':
                         metadata['sequence'] = value
-                        print(f"Extracted sequence: {value[:50]}... (total length: {len(value)})")
+                        logger.info(f"Extracted sequence: {value[:50]}... (total length: {len(value)})")
                 elif i + 1 < len(lines):
                     # Check the next line
                     next_line = lines[i + 1].strip()
@@ -171,12 +173,12 @@ class CIFParser:
                             # Join all lines without any separators
                             sequence = ''.join(sequence_lines)
                             metadata['sequence'] = sequence
-                            print(f"Extracted sequence: {sequence[:50]}... (total length: {len(sequence)})")
+                            logger.info(f"Extracted sequence: {sequence[:50]}... (total length: {len(sequence)})")
                     else:
                         # Single value on next line
                         if next_line and next_line != '?':
                             metadata['sequence'] = next_line
-                            print(f"Extracted sequence: {next_line[:50]}... (total length: {len(next_line)})")
+                            logger.info(f"Extracted sequence: {next_line[:50]}... (total length: {len(next_line)})")
                 break
         
         # Extract sequence length from struct_ref.pdbx_align_end
