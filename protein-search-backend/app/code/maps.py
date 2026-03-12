@@ -209,7 +209,7 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
         list: A list of lists containing the rank and protein information for each requested ID.
     """
     start_time = datetime.now()
-    logger.info(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Fetching protein information for {len(ids)} proteins...")
+    logger.info(f"Fetching protein information for {len(ids)} proteins...")
 
     # Protein names/descriptions
     offsets = fetch_protein_offsets(block, fname)
@@ -217,8 +217,7 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
     # TaxIDs/Species names
     taxid_info = fetch_species_tsv(taxid_file_data)
 
-    now = datetime.now()
-    logger.info(f"[{now.strftime('%H:%M:%S.%f')}] Fetched TaxID and species info in {YELLOW}{str(now - start_time)}{RESET}.")
+    logger.info(f"Fetched TaxID and species info.")
 
     # Sort ids
     enum = [list(x) for x in enumerate(ids)]
@@ -285,7 +284,7 @@ def get_protein_info_from_ids(ids: list, taxid_file_data: bytes | str, block: in
     results = [x[1] for x in results]
 
     now = datetime.now()
-    logger.info(f"[{now.strftime('%H:%M:%S.%f')}] Fetched information in {YELLOW}{str(now - start_time)}{RESET}.")
+    logger.info(f"Fetched information in {YELLOW}{str(now - start_time)}{RESET}.")
     if scores:
         for i in range(len(results)):
             results[i]['score'] = scores[i]
@@ -304,20 +303,19 @@ def fetch_protein_offsets(block: int = 550, fname: str = "protein_offsets.bin") 
         list: A list of integers representing the byte offsets for each block in the protein file.
     """
     start_time = datetime.now()
-    logger.info(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching protein names and descriptions...")
+    logger.info(f"Fetching protein names and descriptions...")
 
     if fname not in os.listdir(MAPS_PATH):
         logger.warning(f"{YELLOW}WARNING: {RESET} Protein name offset file not found in {path.abspath(path.join(MAPS_PATH, fname))}. Creating file...")
         
         now2 = datetime.now()
-        logger.info(f"[{now.strftime('%H:%M:%S.%f')}] Fetching protein names...")
+        logger.info(f"Fetching protein names...")
 
         lines: list
         with open(path.join(INDEX_PATH, "proteins.tsv"), "r") as fs:
             lines = fs.readlines()
 
-        now = datetime.now()
-        logger.info(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names in {YELLOW}{str(now - now2)}{RESET}.")
+        logger.info(f"Fetched protein names.")
 
         total_offset = 0
         block_countdown = 0
@@ -339,7 +337,7 @@ def fetch_protein_offsets(block: int = 550, fname: str = "protein_offsets.bin") 
                 total_offset += offset
 
         now = datetime.now()
-        logger.info(f"[{now.strftime('%H:%M:%S.%f')}] File created in {YELLOW}{str(now - now2)}{RESET}.")
+        logger.info(f"File created in {YELLOW}{str(now - now2)}{RESET}.")
 
     offsets = []
     with open(path.join(MAPS_PATH, fname), "rb") as fs:
@@ -348,8 +346,8 @@ def fetch_protein_offsets(block: int = 550, fname: str = "protein_offsets.bin") 
             offsets.append(int.from_bytes(buffer, "little"))
             buffer = fs.read(4)
 
-    now = datetime.now()
-    logger.info(f"[{now.strftime('%H:%M:%S.%f')}] Fetched protein names and descriptions in {YELLOW}{str(now - start_time)}{RESET}.")
+    
+    logger.info(f"Fetched protein names and descriptions.")
 
     return offsets
 
@@ -368,7 +366,7 @@ def fetch_species_tsv(taxid_file_data: bytes | str, fname: str = 'species.tsv') 
         list: A list of lists containing taxid, species name, and last protein ID for each species.
     """
     start_time = datetime.now()
-    logger.info(f"[{start_time.strftime('%H:%M:%S.%f')}] Fetching species names and TaxIDs...")
+    logger.info(f"Fetching species names and TaxIDs...")
     if type(taxid_file_data) == str:
         f = open(taxid_file_data, "rb")
         taxid_file_data = f.read()
@@ -386,7 +384,7 @@ def fetch_species_tsv(taxid_file_data: bytes | str, fname: str = 'species.tsv') 
             taxid_name_map = {int(split[1]): split[0] for split in map(lambda x: x.split(','), fs.read().splitlines()[1:])}
         
         now = datetime.now()
-        logger.info(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names in {YELLOW}{str(now - start_time)}{RESET}.")
+        logger.info(f"Fetched species names in {YELLOW}{str(now - start_time)}{RESET}.")
 
         num_records = len(taxid_file_data) // 16
 
@@ -410,8 +408,7 @@ def fetch_species_tsv(taxid_file_data: bytes | str, fname: str = 'species.tsv') 
         with open(path.join(INDEX_PATH, "species.tsv"), "r") as fs:
             taxid_info = [line.split("\t") for line in fs.read().splitlines()[1:]]
 
-    now = datetime.now()
-    logger.info(f"[{now.strftime('%H:%M:%S.%f')}] Fetched species names and TaxIDs in {YELLOW}{str(now - start_time)}{RESET}.")
+    logger.info(f"Fetched species names and TaxIDs.")
     return taxid_info
 
 

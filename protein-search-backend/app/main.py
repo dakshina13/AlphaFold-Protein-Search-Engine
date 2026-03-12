@@ -10,10 +10,9 @@ from app.routers import protein  # Add this import
 import logging
 logging.basicConfig(
     level=logging.INFO,
-    filename="/var/log/myapp/app.log",
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler('server.log'),
+        logging.FileHandler('/var/log/myapp/server.log'),
         logging.StreamHandler()
     ]
 )

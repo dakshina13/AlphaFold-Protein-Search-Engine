@@ -66,7 +66,7 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
     else:
         min_id, max_id = None, None
 
-    logger.info(f"[{start_time.strftime('%H:%M:%S.%f')}] Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
+    logger.info(f"Executing %s %s search for \"{query}\" with filter \"{filter_str}\", with len = [{min_len}, {max_len}]:"%("unlimited" if limit >= MAX_PROTEINS else f"{limit}-limited", "ranked" if do_ranked_search else "unranked"))
     if do_ranked_search:
         temp = rank_query(query, extra_limit, min_id, max_id, min_len, max_len)
         result = [x[0] for x in temp][:limit]
@@ -77,10 +77,10 @@ def search(query: str, min_len: int = 0, max_len: int = 50000, filter_str: str =
         scores = None
 
     now = datetime.now()
-    logger.info(f"[{now.strftime('%H:%M:%S.%f')}] Query returned {len(result)} results in {YELLOW}{str(now - start_time)}{RESET}.")
+    logger.info(f"Query returned {len(result)} results in {YELLOW}{str(now - start_time)}{RESET}.")
     
     total_time = datetime.now() - start_time
-    logger.info(f"[{datetime.now().strftime('%H:%M:%S.%f')}] Search completed in {YELLOW}{total_time}{RESET} and yielded {len(result)} results.")
+    logger.info(f"Search completed in {YELLOW}{total_time}{RESET} and yielded {len(result)} results.")
 
     return get_protein_info_from_ids(result, taxid_file_data, scores=scores)
 
